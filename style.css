@@ -17364,8 +17364,8 @@ html.dark #globalSearchDialog #globalSearchInput:focus {
   main > header #globalSearchBtn.global-search-trigger,
   html.dark main > header #globalSearchBtn.global-search-trigger {
     width: auto !important;
-    min-width: 248px !important;
-    max-width: 300px !important;
+    min-width: 268px !important;
+    max-width: 320px !important;
     height: 38px !important;
     min-height: 38px !important;
     padding: 0 8px 0 14px !important;
@@ -18298,7 +18298,7 @@ html.dark .demo-login-link:hover {
    【桌面端 + 移动端全局排版与防裁切精修（保留 AI 聊天气泡原始左右对齐，不居中！）】
    ============================================================================ */
 
-@media (min-width: 761px) {
+@media (min-width: 1001px) {
   main {
     margin-left: 240px;
   }
@@ -20825,4 +20825,104 @@ body.on-ai-page .ask .ask-input-wrap,
 body.on-ai-page .ask .ask-attach-pop,
 body.on-ai-page .ask .ai-slash-menu {
   pointer-events: auto !important;
+}
+
+/* ==========================================================================
+   v1.170 全端视觉精修（底部缝隙收口 / 回到底部右侧停靠 / 次级复制按钮降噪 / 孤字防折行）
+   ========================================================================== */
+.welcome-main > p.muted,
+.welcome-bubble-head p {
+  text-wrap: pretty;
+}
+
+/* 1. 话术/模板子卡「复制此段」保持等高胶囊尺寸，仅柔化静息描边与投影以突出底部主操作栏 */
+body.on-ai-page #messages .md-quote-head .md-copy-snippet-btn {
+  background: rgba(255, 255, 255, 0.72) !important;
+  background-image: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(15, 23, 42, 0.08) !important;
+  color: var(--muted, #475569) !important;
+}
+body.on-ai-page #messages .md-quote-head .md-copy-snippet-btn:hover {
+  background: rgba(255, 255, 255, 0.94) !important;
+  box-shadow: var(--pearl-l3-shadow-hover, 0 4px 12px rgba(37, 99, 235, 0.14)) !important;
+  color: var(--blue, #155eef) !important;
+}
+html.dark body.on-ai-page #messages .md-quote-head .md-copy-snippet-btn {
+  background: rgba(30, 41, 59, 0.56) !important;
+  background-image: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.11) !important;
+  color: #cbd5e1 !important;
+}
+html.dark body.on-ai-page #messages .md-quote-head .md-copy-snippet-btn:hover {
+  background: rgba(30, 41, 59, 0.88) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px rgba(96, 165, 250, 0.28) !important;
+  color: #93c5fd !important;
+}
+
+/* 2. 桌面端：保持悬浮输入框顶部完全无遮罩，仅略微贴底收紧，并把「回到底部」停靠右侧以免正中压字 */
+@media (min-width: 1001px) {
+  body.on-ai-page .ask,
+  html.dark body.on-ai-page .ask {
+    padding: 8px 24px 12px !important;
+  }
+  body.on-ai-page .messages {
+    padding-bottom: 106px !important;
+  }
+  body.on-ai-page #scrollBottomBtn,
+  body.on-ai-page .scroll-bottom-btn {
+    left: auto !important;
+    right: 28px !important;
+    bottom: 84px !important;
+    transform: none !important;
+    z-index: 26 !important;
+  }
+}
+
+/* 3. 中窄屏与移动端（<=1000px）：统一抽屉/遮罩/Tabbar 层级、补齐底部 8px 缝隙防透字、且「回到底部」靠右避开正文阅读区 */
+@media (max-width: 1000px) {
+  #sidebar {
+    z-index: 999 !important;
+  }
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.42);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+    z-index: 998 !important;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .22s ease;
+    display: block;
+  }
+  body.sidebar-open .sidebar-backdrop {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .mobile-tabbar,
+  body.on-ai-page .mobile-tabbar {
+    z-index: 45 !important;
+  }
+  body::after {
+    content: "";
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(16px + env(safe-area-inset-bottom, 0px));
+    background: linear-gradient(to top, var(--bg, #f4f7fb) 64%, rgba(244, 247, 251, 0) 100%);
+    pointer-events: none;
+    z-index: 38;
+  }
+  html.dark body::after {
+    background: linear-gradient(to top, #0b1120 64%, rgba(11, 17, 32, 0) 100%);
+  }
+  body.on-ai-page #scrollBottomBtn,
+  body.on-ai-page .scroll-bottom-btn {
+    left: auto !important;
+    right: 16px !important;
+    bottom: calc(146px + env(safe-area-inset-bottom, 0px)) !important;
+    transform: none !important;
+    z-index: 26 !important;
+  }
 }

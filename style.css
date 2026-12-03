@@ -1730,11 +1730,13 @@ html.dark .pill.ready {
 html.dark .md-quote { background: rgba(59, 130, 246, 0.11); border-left-color: #60a5fa; color: #cbd5e1; }
 html.dark .md-quote.is-warn { background: rgba(248, 113, 113, 0.12); border-left-color: #f87171; color: #fecaca; }
 body.on-ai-page #messages .md-content .md-ico-alert { color: #d92d20 !important; }
+body.on-ai-page #messages .md-content .md-ico-x-circle { color: #dc2626 !important; }
 body.on-ai-page #messages .md-content .md-ico-check-square { color: #059669 !important; }
 body.on-ai-page #messages .md-content .md-ico-bulb { color: #d97706 !important; }
 body.on-ai-page #messages .md-content .md-ico-clock, body.on-ai-page #messages .md-content .md-ico-calendar { color: #0284c7 !important; }
 body.on-ai-page #messages .md-content .md-ico-map-pin, body.on-ai-page #messages .md-content .md-ico-pin { color: #4f46e5 !important; }
 html.dark body.on-ai-page #messages .md-content .md-ico-alert { color: #f87171 !important; }
+html.dark body.on-ai-page #messages .md-content .md-ico-x-circle { color: #f87171 !important; }
 html.dark body.on-ai-page #messages .md-content .md-ico-check-square { color: #34d399 !important; }
 html.dark body.on-ai-page #messages .md-content .md-ico-bulb { color: #fbbf24 !important; }
 html.dark body.on-ai-page #messages .md-content .md-ico-clock, html.dark body.on-ai-page #messages .md-content .md-ico-calendar { color: #38bdf8 !important; }
@@ -21239,4 +21241,137 @@ html.dark .md-math-block {
 html.dark .md-math-fallback {
   background: rgba(96, 165, 250, 0.14);
   color: #e2e8f0;
+}
+
+/* ==========================================================================
+   v1.172 十字菜单/快捷指令毛玻璃下凹胶囊态 + 预览图固定最左 + 回到底部动态避让输入框
+   ========================================================================== */
+
+/* 1. 样式统一：+ 附件弹窗选项 & 快捷指令选项均采用胶囊形毛玻璃下凹交互态（对齐侧边栏 --pearl-l1） */
+#askAttachPop .ask-attach-opt,
+#askForm.ask #askAttachPop .ask-attach-opt {
+  border-radius: var(--r-pill, 999px) !important;
+  padding: 9px 14px !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease, color 0.14s ease !important;
+}
+#askAttachPop .ask-attach-opt:hover,
+#askAttachPop .ask-attach-opt:focus-visible,
+#askForm.ask #askAttachPop .ask-attach-opt:hover,
+#askForm.ask #askAttachPop .ask-attach-opt:focus-visible,
+html.dark #askAttachPop .ask-attach-opt:hover,
+html.dark #askAttachPop .ask-attach-opt:focus-visible,
+html.dark #askForm.ask #askAttachPop .ask-attach-opt:hover,
+html.dark #askForm.ask #askAttachPop .ask-attach-opt:focus-visible {
+  background: var(--pearl-l1-bg) !important;
+  box-shadow: var(--pearl-l1-shadow) !important;
+  backdrop-filter: blur(16px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+  border: 0 !important;
+  border-radius: var(--r-pill, 999px) !important;
+  color: var(--ink) !important;
+  transform: none !important;
+}
+#askAttachPop .ask-attach-opt:active,
+html.dark #askAttachPop .ask-attach-opt:active {
+  background: var(--pearl-l1-bg) !important;
+  box-shadow: var(--pearl-l1-shadow) !important;
+  transform: scale(0.985) !important;
+}
+
+#askForm.ask #aiSlashMenu .ai-slash-item {
+  border-radius: var(--r-pill, 999px) !important;
+  padding: 8px 14px !important;
+  transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.14s ease !important;
+}
+#askForm.ask #aiSlashMenu .ai-slash-item:hover,
+#askForm.ask #aiSlashMenu .ai-slash-item.is-active,
+#askForm.ask #aiSlashMenu .ai-slash-item:focus-visible,
+html.dark #askForm.ask #aiSlashMenu .ai-slash-item:hover,
+html.dark #askForm.ask #aiSlashMenu .ai-slash-item.is-active,
+html.dark #askForm.ask #aiSlashMenu .ai-slash-item:focus-visible {
+  background: var(--pearl-l1-bg) !important;
+  box-shadow: var(--pearl-l1-shadow) !important;
+  backdrop-filter: blur(16px) saturate(140%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+  border: 0 !important;
+  border-radius: var(--r-pill, 999px) !important;
+  transform: none !important;
+}
+#askForm.ask #aiSlashMenu .ai-slash-item:active,
+html.dark #askForm.ask #aiSlashMenu .ai-slash-item:active {
+  transform: scale(0.985) !important;
+}
+.ai-slash-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai-slash-close {
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  min-height: 24px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background: var(--pearl-l1-bg) !important;
+  box-shadow: var(--pearl-l1-shadow) !important;
+  color: var(--muted, #64748b) !important;
+  font-size: 16px !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  transition: color 0.15s ease, transform 0.14s ease !important;
+}
+.ai-slash-close:hover {
+  color: var(--ink) !important;
+  transform: scale(1.06);
+}
+@media (max-width: 760px) {
+  .ai-slash-head small {
+    display: none !important;
+  }
+  .ai-slash-close {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
+    font-size: 18px !important;
+  }
+}
+
+/* 2. 图片与附件预览区始终贴左对齐、撑满整行宽度 */
+body.on-ai-page #askForm .ask-input-wrap {
+  align-items: stretch !important;
+}
+#askForm #askAttachPreview.ask-attach-preview {
+  width: 100% !important;
+  align-self: stretch !important;
+  justify-content: flex-start !important;
+  text-align: left !important;
+  box-sizing: border-box !important;
+}
+
+/* 3. 回到底部按钮：改由 --scroll-btn-bottom 动态锚定在输入框上缘 + 12~14px，移动端与多行/附件态永不重叠 */
+@media (min-width: 1001px) {
+  body.on-ai-page #scrollBottomBtn,
+  body.on-ai-page .scroll-bottom-btn {
+    bottom: var(--scroll-btn-bottom, 88px) !important;
+  }
+}
+@media (max-width: 1000px) {
+  body.on-ai-page #scrollBottomBtn,
+  body.on-ai-page .scroll-bottom-btn {
+    bottom: var(--scroll-btn-bottom, calc(162px + env(safe-area-inset-bottom, 0px))) !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 11px !important;
+    font-size: 12px !important;
+    z-index: 26 !important;
+  }
 }

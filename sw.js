@@ -1,9 +1,9 @@
-﻿const CACHE_NAME = "xiaowu-zhili-v1171";
+﻿const CACHE_NAME = "xiaowu-zhili-v1173";
 const ASSETS = [
   "/",
   "/index.html",
-  "/style.css?v=1.171",
-  "/app.js?v=1.171",
+  "/style.css?v=1.173",
+  "/app.js?v=1.173",
   "/config.js?v=1.104",
   "/android-bridge.js?v=1.104",
   "/manifest.json",

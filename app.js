@@ -730,21 +730,28 @@ function sync_scroll_btn(respectLock = false) {
   const shouldHide = !document.body.classList.contains("on-ai-page") || m.dist < 180 || m.maxTop <= 96;
   btn.classList.toggle("hide", shouldHide);
   if (!shouldHide) {
-    const askEl = $("askForm");
-    if (askEl) {
-      const aRect = askEl.getBoundingClientRect();
+    const askWrap = document.querySelector("#askForm .ask-input-wrap") || $("askForm");
+    if (askWrap) {
+      const aRect = askWrap.getBoundingClientRect();
       const cs = getComputedStyle(btn);
+      const gap = window.innerWidth <= 1000 ? 14 : 12;
       if (cs.position === "fixed") {
         const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-        btn.style.bottom = Math.max(96, Math.round(vh - aRect.top + 12)) + "px";
+        const minBottom = window.innerWidth <= 1000 ? 156 : 84;
+        const nextBottom = Math.max(minBottom, Math.round(vh - aRect.top + gap)) + "px";
+        btn.style.setProperty("--scroll-btn-bottom", nextBottom);
+        btn.style.bottom = nextBottom;
       } else {
         const pRect = btn.offsetParent?.getBoundingClientRect?.();
         if (pRect) {
-          btn.style.bottom = Math.max(76, Math.round(pRect.bottom - aRect.top + 12)) + "px";
+          const nextBottom = Math.max(84, Math.round(pRect.bottom - aRect.top + gap)) + "px";
+          btn.style.setProperty("--scroll-btn-bottom", nextBottom);
+          btn.style.bottom = nextBottom;
         }
       }
     }
   } else {
+    btn.style.removeProperty("--scroll-btn-bottom");
     btn.style.bottom = "";
   }
 }
@@ -2152,6 +2159,7 @@ const emoji_svg_map = [
   [/🧭|🔄/gu, "route"],
   [/⚠️?|❗|❕|🚨|🌡️?/gu, "alert"],
   [/✅|☑️?|✔️?/gu, "check-square"],
+  [/❌|❎/gu, "x-circle"],
   [/💡/gu, "bulb"],
   [/🌐|📎|🔗/gu, "link"],
   [/📄|📑|📃|🪪/gu, "file-text"],
@@ -2239,7 +2247,7 @@ const md_section_kinds = [
   [/对比|比较|算账|方案|权衡|区别/, "decision", "sliders"],
   [/奖|助|贷|绩点|学分|学位/, "materials", "award"],
   [/材料|表单|清单|证件|附件/, "materials", "clipboard"],
-  [/流程|步骤|动线|顺序|程序|解答|推导|过程/, "flow", "route"],
+  [/流程|步骤|动线|顺序|程序|分步|拆解|解析|推导|过程|概念|逐项/, "flow", "route"],
   [/时间|日期|节点|截止|安排/, "flow", "clock"],
   [/红线|注意|风险|警示|禁止|违规|提醒|验算|易错/, "warn", "alert"],
   [/行动|待办|下一步|要做|执行|兜底|备选|B计划|最终答案|答案/, "action", "check-square"],
@@ -2268,6 +2276,18 @@ function format_markdown_safe(text) {
   let list_items = [];
   let table_rows = [];
   let quote_lines = [];
+  let cur_sec_kind = "";
+
+  const strip_redundant_lead_ico = (s) => {
+    if (!cur_sec_kind || cur_sec_kind === "note") return s;
+    if (cur_sec_kind === "warn") {
+      return s.replace(/^(\*{0,2})\s*(?:⚠️?|❗|❕|🚨|💡|📌)\s*/u, "$1");
+    }
+    if (cur_sec_kind === "action" || cur_sec_kind === "decision" || cur_sec_kind === "flow") {
+      return s.replace(/^(\*{0,2})\s*(?:✅|☑️?|✔️?|🎯)\s*/u, "$1");
+    }
+    return s;
+  };
 
   const flush_quote = () => {
     if (!quote_lines.length) return;
@@ -2275,19 +2295,23 @@ function format_markdown_safe(text) {
     if (!rawJoined) { quote_lines = []; return; }
     const looksLikeTemplate = /\[(?:姓名|学号|学院|专业|班级|课程|日期|时间|处分|文件号)|(?:[\[【][^\]】\n]{1,12}[\]】][^，,]{0,6}|老师|辅导员|教务处?老师)(?:您)?好|尊敬的|关于[^\n]{2,20}申请|申请人[：:]/.test(rawJoined);
     const isWarnQ = !looksLikeTemplate && /红线|注意|切勿|严禁|警告|缺考|作弊|处分|风险|无效/.test(rawJoined);
+    const isQuestionQ = !looksLikeTemplate && !isWarnQ && (
+      /(?:^|\n)\s*[A-D][.．、]\s*\S/.test(rawJoined)
+      || /(?:关系是|下列说法|下列关于|正确的是|错误的是|下列选项|题目[：:]|已知[^\n]{1,36}(?:求|设|则)|求证|解方程)/.test(rawJoined)
+    );
     const bodyHtml = quote_lines
       .filter((ln, idx, arr) => ln.trim() || (idx > 0 && idx < arr.length - 1))
       .map(ln => (ln.trim() ? `<div>${parse_inline_markdown(ln)}</div>` : `<div class="md-q-gap"></div>`))
       .join("");
-    const isCopyable = !isWarnQ && (looksLikeTemplate || rawJoined.length >= 22);
-    const qIco = ico(isWarnQ ? "alert" : (isCopyable ? "copy" : "bulb"), `ico-xs ${isWarnQ ? "md-ico-alert" : (isCopyable ? "md-ico-pin" : "md-ico-bulb")}`);
-    const qLabel = isWarnQ ? "注意事项" : (isCopyable ? "话术模板" : "重点提示");
+    const isCopyable = looksLikeTemplate;
+    const qIco = ico(isWarnQ ? "alert" : (looksLikeTemplate ? "copy" : (isQuestionQ ? "book" : "bulb")), `ico-xs ${isWarnQ ? "md-ico-alert" : (looksLikeTemplate ? "md-ico-pin" : "md-ico-bulb")}`);
+    const qLabel = isWarnQ ? "注意事项" : (looksLikeTemplate ? "话术模板" : (isQuestionQ ? "原题还原" : "重点摘录"));
     const cleanCopyTxt = rawJoined.replace(/^[“"「]+|[”"」]+$/g, "").trim();
     const copyBtn = isCopyable
       ? `<button type="button" class="md-copy-snippet-btn" data-copy-snippet="${esc(cleanCopyTxt)}" title="一键复制这段话术或模板">${ico("copy", "ico-xs")}<span>复制此段</span></button>`
       : "";
     out.push(
-      `<blockquote class="md-quote${isWarnQ ? " is-warn" : ""}${isCopyable ? " is-copyable" : ""}"><div class="md-quote-head"><span class="md-quote-badge">${qIco}<span>${qLabel}</span></span>${copyBtn}</div><div class="md-quote-body">${bodyHtml}</div></blockquote>`
+      `<blockquote class="md-quote${isWarnQ ? " is-warn" : ""}${isCopyable ? " is-copyable" : ""}${isQuestionQ ? " is-question" : ""}"><div class="md-quote-head"><span class="md-quote-badge">${qIco}<span>${qLabel}</span></span>${copyBtn}</div><div class="md-quote-body">${bodyHtml}</div></blockquote>`
     );
     quote_lines = [];
   };
@@ -2414,23 +2438,28 @@ function format_markdown_safe(text) {
       continue;
     }
 
-    const sec_match =
-      trimmed.match(
-        /^(?:[-*•]\s*)?(?:#{1,4}\s*)?\**\s*(?:[\p{Extended_Pictographic}\u200d\uFE0F✅☑️✔️⚠️❗❕🚨]*)\s*\**\s*【([^】\n]{2,24})】\s*\**\s*[：:]?\s*\**\s*(.*)$/u
-      ) ||
-      trimmed.match(
-        /^(?:[-*•]\s*)?(?:#{1,4}\s*|\*\*)\s*(?:[\p{Extended_Pictographic}\u200d\uFE0F✅☑️✔️⚠️❗❕🚨]+)\s*\**\s*([^：:*#\n【】]{2,20}?)\s*\**\s*(?:[：:]\s*\**\s*(.*)|$)$/u
-      );
+    const bracketSecMatch = trimmed.match(
+      /^(?:[-*•]\s*)?(?:#{1,4}\s*)?\**\s*(?:[\p{Extended_Pictographic}\u200d\uFE0F✅☑️✔️⚠️❗❕🚨]*)\s*\**\s*【([^】\n]{2,24})】\s*\**\s*[：:]?\s*\**\s*(.*)$/u
+    );
+    let emojiSecMatch = !bracketSecMatch ? trimmed.match(
+      /^(?:[-*•]\s*)?(?:#{1,4}\s*|\*\*)\s*(?:[\p{Extended_Pictographic}\u200d\uFE0F✅☑️✔️⚠️❗❕🚨]+)\s*\**\s*([^：:*#\n【】]{2,20}?)\s*\**\s*(?:[：:]\s*\**\s*(.*)|$)$/u
+    ) : null;
+    if (emojiSecMatch && (cur_sec_kind === "action" || cur_sec_kind === "warn")) {
+      const candTitle = emojiSecMatch[1].replace(/\*+/g, "").trim();
+      if (md_section_kind(candTitle)[0] === "note") emojiSecMatch = null;
+    }
+    const sec_match = bracketSecMatch || emojiSecMatch;
     if (sec_match) {
       flush_list();
       flush_table();
       const sec_title = sec_match[1].replace(/\*+/g, "").trim();
       const sec_rest = (sec_match[2] || "").replace(/^\*+\s*/, "").trim();
       const [kind, icon] = md_section_kind(sec_title);
+      cur_sec_kind = kind;
       out.push(
         `<div class="md-section md-section-${kind}">${ico(icon)}` +
           `<span class="md-section-title">${esc(sec_title)}</span>` +
-          (sec_rest ? `<span class="md-section-rest">${parse_inline_markdown(sec_rest)}</span>` : "") +
+          (sec_rest ? `<span class="md-section-rest">${parse_inline_markdown(strip_redundant_lead_ico(sec_rest))}</span>` : "") +
           `</div>`
       );
       continue;
@@ -2442,10 +2471,12 @@ function format_markdown_safe(text) {
       const level = h_match[1].length;
       const plainH = h_match[2].replace(/\*\*/g, "").trim();
       const [hKind, hIcon] = md_section_kind(plainH);
-      if (plainH.length <= 18 && hKind !== "note") {
+      if (plainH.length <= 24 && hKind !== "note") {
+        cur_sec_kind = hKind;
         out.push(`<div class="md-section md-section-${hKind}">${ico(hIcon)}<span class="md-section-title">${esc(plainH)}</span></div>`);
         continue;
       }
+      cur_sec_kind = "";
       const content = parse_inline_markdown(h_match[2]);
       if (level <= 2) {
         out.push(`<h2 class="md-h2">${content}</h2>`);
@@ -2473,7 +2504,7 @@ function format_markdown_safe(text) {
     if (ul_match) {
       if (list_type && list_type !== "ul") flush_list();
       list_type = "ul";
-      list_items.push(`<li>${parse_inline_markdown(ul_match[1])}</li>`);
+      list_items.push(`<li>${parse_inline_markdown(strip_redundant_lead_ico(ul_match[1]))}</li>`);
       continue;
     }
 
@@ -2481,7 +2512,7 @@ function format_markdown_safe(text) {
     if (ol_match) {
       if (list_type && list_type !== "ol") flush_list();
       list_type = "ol";
-      list_items.push(`<li>${parse_inline_markdown(ol_match[1])}</li>`);
+      list_items.push(`<li>${parse_inline_markdown(strip_redundant_lead_ico(ol_match[1]))}</li>`);
       continue;
     }
 
@@ -2495,7 +2526,7 @@ function format_markdown_safe(text) {
       quote_lines.push(unquoted);
       flush_quote();
     } else {
-      out.push(`<p class="md-p">${parse_inline_markdown(trimmed)}</p>`);
+      out.push(`<p class="md-p">${parse_inline_markdown(strip_redundant_lead_ico(trimmed))}</p>`);
     }
   }
 
@@ -3374,6 +3405,7 @@ function render_ask_attachments() {
     };
   });
   sync_ask_idle();
+  if (typeof sync_scroll_btn === "function") requestAnimationFrame(() => sync_scroll_btn(false));
 }
 
 function compress_image_file(file) {
@@ -3505,14 +3537,37 @@ async function handle_text_file_select(fileList) {
     pop?.classList.remove("open");
     btn?.classList.remove("open");
   };
+  window.__closeAskAttachPop = closePop;
   btn?.addEventListener("click", e => {
     e.stopPropagation();
+    const slashMenu = $("aiSlashMenu");
+    if (slashMenu && !slashMenu.classList.contains("hide")) {
+      window.__closeAiSlashMenu?.();
+    }
     const open = !pop?.classList.contains("open");
     pop?.classList.toggle("open", open);
     btn?.classList.toggle("open", open);
   });
-  document.addEventListener("click", closePop);
+  document.addEventListener("pointerdown", e => {
+    if (!pop?.classList.contains("open")) return;
+    if (!pop.contains(e.target) && e.target !== btn && !btn?.contains(e.target)) closePop();
+  }, { passive: true });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && pop?.classList.contains("open")) closePop();
+  });
+  $("messages")?.addEventListener("scroll", () => {
+    if (pop?.classList.contains("open")) closePop();
+  }, { passive: true });
   pop?.addEventListener("click", e => e.stopPropagation());
+
+  if (typeof ResizeObserver === "function") {
+    const askWrap = document.querySelector("#askForm .ask-input-wrap");
+    if (askWrap) {
+      new ResizeObserver(() => {
+        if (typeof sync_scroll_btn === "function") sync_scroll_btn(false);
+      }).observe(askWrap);
+    }
+  }
 
   $("askCamBtn")?.addEventListener("click", () => { closePop(); $("askCamInput")?.click(); });
   $("askImgBtn")?.addEventListener("click", () => { closePop(); $("askImgInput")?.click(); });
@@ -3559,6 +3614,7 @@ function auto_resize_question() {
   el.style.height = "auto";
   el.style.height = Math.min(el.scrollHeight, 120) + "px";
   sync_ask_idle();
+  if (typeof sync_scroll_btn === "function") requestAnimationFrame(() => sync_scroll_btn(false));
 }
 
 $("question")?.addEventListener("input", auto_resize_question);
@@ -3593,6 +3649,7 @@ function set_ask_busy(busy) {
   b.title = busy ? "停止生成" : "发送";
   b.innerHTML = busy ? ico("stop") : ico("arrow-up");
   sync_ask_idle();
+  if (typeof sync_scroll_btn === "function") requestAnimationFrame(() => sync_scroll_btn(false));
 }
 
 $("askSubmitBtn")?.addEventListener("click", e => {
@@ -10263,6 +10320,7 @@ async function apply_ai_schedule_action(rawText, toolsEl, opts = {}) {
     menuEl?.classList.add("hide");
     visibleCmds = [];
   };
+  window.__closeAiSlashMenu = closeSlash;
 
   const applySlashCmd = (item) => {
     closeSlash();
@@ -10287,7 +10345,7 @@ async function apply_ai_schedule_action(rawText, toolsEl, opts = {}) {
     visibleCmds = SLASH_COMMANDS.filter(c => !kw || c.cmd.toLowerCase().includes(kw) || c.label.toLowerCase().includes(kw) || c.desc.toLowerCase().includes(kw));
     if (!visibleCmds.length) { closeSlash(); return; }
     activeIdx = Math.min(activeIdx, visibleCmds.length - 1);
-    menuEl.innerHTML = `<div class="ai-slash-head"><span>快捷指令</span><small>↑↓ 选择 · Enter 确认</small></div>` +
+    menuEl.innerHTML = `<div class="ai-slash-head"><span>快捷指令</span><div class="ai-slash-head-right"><small>↑↓ 选择 · Enter 确认</small><button type="button" class="ai-slash-close" aria-label="关闭快捷指令" title="关闭">×</button></div></div>` +
       visibleCmds.map((c, i) => `
         <button type="button" class="ai-slash-item${i === activeIdx ? " is-active" : ""}" data-slash-idx="${i}" role="option">
           <span class="ai-slash-ico"><svg class="ico" aria-hidden="true"><use href="#${c.icon}"/></svg></span>
@@ -10304,6 +10362,7 @@ async function apply_ai_schedule_action(rawText, toolsEl, opts = {}) {
     const val = qEl.value;
     if (val.startsWith("/") && !val.includes("\n") && val.length <= 16) {
       activeIdx = 0;
+      window.__closeAskAttachPop?.();
       renderSlashMenu(val);
     } else {
       closeSlash();
@@ -10330,6 +10389,11 @@ async function apply_ai_schedule_action(rawText, toolsEl, opts = {}) {
   });
 
   menuEl?.addEventListener("click", e => {
+    if (e.target.closest?.(".ai-slash-close")) {
+      e.stopPropagation();
+      closeSlash();
+      return;
+    }
     const btn = e.target.closest("[data-slash-idx]");
     if (!btn) return;
     applySlashCmd(visibleCmds[Number(btn.dataset.slashIdx)]);
@@ -10337,14 +10401,30 @@ async function apply_ai_schedule_action(rawText, toolsEl, opts = {}) {
 
   $("askSlashMenuTrigger")?.addEventListener("click", e => {
     e.stopPropagation();
-    $("askAttachPop")?.classList.remove("open");
+    window.__closeAskAttachPop?.();
+    if (menuEl && !menuEl.classList.contains("hide")) {
+      closeSlash();
+      return;
+    }
     activeIdx = 0;
     renderSlashMenu("");
     qEl?.focus();
   });
 
-  document.addEventListener("click", e => {
+  document.addEventListener("pointerdown", e => {
     if (!menuEl || menuEl.classList.contains("hide")) return;
-    if (!menuEl.contains(e.target) && e.target !== $("askSlashMenuTrigger") && !e.target.closest?.("#askSlashMenuTrigger") && e.target !== qEl) closeSlash();
+    const isTrigger = e.target === $("askSlashMenuTrigger") || e.target.closest?.("#askSlashMenuTrigger");
+    const isTextarea = e.target === qEl;
+    if (isTextarea && !(qEl?.value || "").startsWith("/")) {
+      closeSlash();
+      return;
+    }
+    if (!menuEl.contains(e.target) && !isTrigger && !isTextarea) closeSlash();
+  }, { passive: true });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && menuEl && !menuEl.classList.contains("hide")) closeSlash();
   });
+  $("messages")?.addEventListener("scroll", () => {
+    if (menuEl && !menuEl.classList.contains("hide")) closeSlash();
+  }, { passive: true });
 })();

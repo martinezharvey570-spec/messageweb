@@ -688,7 +688,9 @@
   <link rel="preconnect" href="https://api.messageweb.xyz" crossorigin>
   <link rel="dns-prefetch" href="https://api.messageweb.xyz">
 
-  <link rel="stylesheet" href="style.css?v=1.170" fetchpriority="high">
+  <link rel="stylesheet" href="style.css?v=1.171" fetchpriority="high">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 </head>
 <body>
 
@@ -1215,6 +1217,7 @@
               <button type="button" id="askCamBtn" class="ask-attach-opt is-mobile-only"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg><span>拍照识图</span></button>
               <button type="button" id="askImgBtn" class="ask-attach-opt"><svg class="ico" aria-hidden="true"><use href="#i-image"/></svg><span>选择图片</span></button>
               <button type="button" id="askFileBtn" class="ask-attach-opt"><svg class="ico" aria-hidden="true"><use href="#i-file-text"/></svg><span>上传文件</span></button>
+              <button type="button" id="askSolveBtn" class="ask-attach-opt"><svg class="ico" aria-hidden="true"><use href="#i-edit"/></svg><span>拍照/文字解题</span></button>
               <button type="button" id="askSlashMenuTrigger" class="ask-attach-opt"><svg class="ico" aria-hidden="true"><use href="#i-sparkles"/></svg><span>快捷指令</span></button>
             </div>
             <input type="file" id="askCamInput" accept="image/*" capture="environment" style="position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;" tabindex="-1">
@@ -2092,9 +2095,14 @@
   </div>
 </dialog>
 
+<div id="imgLightbox" class="img-lightbox hide" role="dialog" aria-modal="true" aria-label="图片放大预览">
+  <button type="button" id="imgLightboxClose" class="img-lightbox-close" aria-label="关闭预览">×</button>
+  <img id="imgLightboxImg" src="" alt="放大预览图片">
+</div>
+
 <script src="android-bridge.js?v=1.104"></script>
 <script src="config.js?v=1.104"></script>
-<script src="app.js?v=1.170"></script>
+<script src="app.js?v=1.171"></script>
 
 
 </body>

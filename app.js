@@ -2167,6 +2167,20 @@ const emoji_svg_map = [
   [/⭐|🌟/gu, "star"]
 ];
 
+function render_math_expr(tex, displayMode = false) {
+  const expr = String(tex || "").trim();
+  if (!expr) return "";
+  if (typeof window !== "undefined" && window.katex && typeof window.katex.renderToString === "function") {
+    try {
+      const html = window.katex.renderToString(expr, { displayMode, throwOnError: false, strict: false });
+      return displayMode ? `<div class="md-math-block">${html}</div>` : `<span class="md-math-inline">${html}</span>`;
+    } catch {}
+  }
+  return displayMode
+    ? `<div class="md-math-block"><code class="md-math-fallback">${esc(expr)}</code></div>`
+    : `<code class="md-math-fallback">${esc(expr)}</code>`;
+}
+
 function parse_inline_markdown(raw) {
   const slots = [];
   const keep = html => {
@@ -2175,6 +2189,19 @@ function parse_inline_markdown(raw) {
   };
 
   let s = String(raw ?? "");
+
+  // 1. 先保护行内代码，避免代码里的 $ 或反斜杠被当成公式
+  s = s.replace(/`([^`\n]+)`/g, (m, code) => keep(`<code class="md-code">${esc(code)}</code>`));
+
+  // 2. 保护并渲染行内/行级公式（$$...$$、\[...\]、\(...\)、$...$，避免误伤纯价格 $100）
+  s = s.replace(/\$\$([^\n]+?)\$\$/g, (m, expr) => keep(render_math_expr(expr, true)));
+  s = s.replace(/\\\[([^\n]+?)\\\]/g, (m, expr) => keep(render_math_expr(expr, true)));
+  s = s.replace(/\\\((.+?)\\\)/g, (m, expr) => keep(render_math_expr(expr, false)));
+  s = s.replace(/(^|[^\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\$)/g, (m, pre, expr) => {
+    const t = expr.trim();
+    if (/^\d+(?:[.,]\d+)?$/.test(t)) return m;
+    return pre + keep(render_math_expr(t, false));
+  });
 
   s = s.replace(
     /\[([^\]\n]{1,160})\]\(\s*<?((?:https?:\/\/|mailto:)(?:[^\s()]|\([^\s()]*\))+)>?\s*\)/g,
@@ -2192,7 +2219,6 @@ function parse_inline_markdown(raw) {
   s = s.replace(/[\p{Extended_Pictographic}\u200d\uFE0F]+/gu, "");
 
   s = esc(s);
-  s = s.replace(/`([^`]+)`/g, '<code class="md-code">$1</code>');
   s = s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 
   return s.replace(/\u0000(\d+)\u0000/g, (m, i) => slots[Number(i)] ?? "");
@@ -2209,14 +2235,14 @@ function cn_to_num(s) {
 }
 
 const md_section_kinds = [
-  [/结论|依据|政策|适用|判断/, "decision", "target"],
+  [/结论|依据|政策|适用|判断|题意|考点|思路/, "decision", "target"],
   [/对比|比较|算账|方案|权衡|区别/, "decision", "sliders"],
   [/奖|助|贷|绩点|学分|学位/, "materials", "award"],
   [/材料|表单|清单|证件|附件/, "materials", "clipboard"],
-  [/流程|步骤|动线|顺序|程序/, "flow", "route"],
+  [/流程|步骤|动线|顺序|程序|解答|推导|过程/, "flow", "route"],
   [/时间|日期|节点|截止|安排/, "flow", "clock"],
-  [/红线|注意|风险|警示|禁止|违规|提醒/, "warn", "alert"],
-  [/行动|待办|下一步|要做|执行|兜底|备选|B计划/, "action", "check-square"],
+  [/红线|注意|风险|警示|禁止|违规|提醒|验算|易错/, "warn", "alert"],
+  [/行动|待办|下一步|要做|执行|兜底|备选|B计划|最终答案|答案/, "action", "check-square"],
   [/确认|追问|需要你|补充|提示|技巧|话术/, "ask", "bulb"],
 ];
 
@@ -2235,6 +2261,9 @@ function format_markdown_safe(text) {
   const out = [];
   let in_code_block = false;
   let code_lines = [];
+  let in_math_block = false;
+  let math_close_token = "";
+  let math_lines = [];
   let list_type = null;
   let list_items = [];
   let table_rows = [];
@@ -2321,6 +2350,37 @@ function format_markdown_safe(text) {
     }
     if (in_code_block) {
       code_lines.push(line);
+      continue;
+    }
+
+    if (in_math_block) {
+      if (trimmed === math_close_token || (math_close_token === "$$" && trimmed.endsWith("$$")) || (math_close_token === "\\]" && trimmed.endsWith("\\]"))) {
+        const tail = trimmed === math_close_token ? "" : trimmed.slice(0, -math_close_token.length);
+        if (tail.trim()) math_lines.push(tail);
+        out.push(render_math_expr(math_lines.join("\n"), true));
+        in_math_block = false;
+        math_close_token = "";
+        math_lines = [];
+      } else {
+        math_lines.push(line);
+      }
+      continue;
+    }
+    if ((trimmed === "$$" || trimmed === "\\[") || (trimmed.startsWith("$$") && !trimmed.slice(2).includes("$$")) || (trimmed.startsWith("\\[") && !trimmed.includes("\\]"))) {
+      flush_quote();
+      flush_list();
+      flush_table();
+      in_math_block = true;
+      math_close_token = trimmed.startsWith("\\[") ? "\\]" : "$$";
+      const firstPart = trimmed.slice(2).trim();
+      math_lines = firstPart ? [firstPart] : [];
+      continue;
+    }
+    if ((trimmed.startsWith("$$") && trimmed.endsWith("$$") && trimmed.length > 4) || (trimmed.startsWith("\\[") && trimmed.endsWith("\\]") && trimmed.length > 4)) {
+      flush_quote();
+      flush_list();
+      flush_table();
+      out.push(render_math_expr(trimmed.slice(2, -2), true));
       continue;
     }
 
@@ -2439,6 +2499,9 @@ function format_markdown_safe(text) {
     }
   }
 
+  if (in_math_block && math_lines.length) {
+    out.push(render_math_expr(math_lines.join("\n"), true));
+  }
   if (in_code_block && code_lines.length) {
     const codeTxt = code_lines.join("\n");
     out.push(`<div class="md-pre-wrap"><button type="button" class="md-copy-snippet-btn is-pre" data-copy-snippet="${esc(codeTxt)}" title="复制这段内容">${ico("copy", "ico-xs")}<span>复制</span></button><pre class="md-pre"><code>${esc(codeTxt)}</code></pre></div>`);
@@ -3223,10 +3286,56 @@ $("exportChat")?.addEventListener("click", () => {
 let pending_ai_images = [];
 let pending_ai_files = [];
 
+function format_att_size(bytes) {
+  const n = Number(bytes || 0);
+  if (!n) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function get_att_file_meta(name) {
+  const ext = String(name || "").split(".").pop().toLowerCase();
+  if (ext === "pdf") return { badge: "PDF", cls: "is-pdf" };
+  if (ext === "doc" || ext === "docx") return { badge: "DOC", cls: "is-docx" };
+  if (ext === "xls" || ext === "xlsx" || ext === "csv") return { badge: "XLS", cls: "is-xlsx" };
+  if (/^(py|js|ts|c|cpp|h|java|go|rs|html|css|json|sql|sh)$/.test(ext)) return { badge: ext.toUpperCase().slice(0, 4), cls: "is-code" };
+  return { badge: (ext && ext.length <= 4 ? ext.toUpperCase() : "TXT"), cls: "is-txt" };
+}
+
+function open_img_lightbox(src) {
+  const box = $("imgLightbox");
+  const img = $("imgLightboxImg");
+  if (!box || !img || !src) return;
+  img.src = src;
+  box.classList.remove("hide");
+}
+function close_img_lightbox() {
+  const box = $("imgLightbox");
+  if (!box) return;
+  box.classList.add("hide");
+}
+(function bind_img_lightbox() {
+  $("imgLightboxClose")?.addEventListener("click", close_img_lightbox);
+  $("imgLightbox")?.addEventListener("click", e => {
+    if (e.target === $("imgLightbox")) close_img_lightbox();
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && !$("imgLightbox")?.classList.contains("hide")) close_img_lightbox();
+  });
+  $("messages")?.addEventListener("click", e => {
+    const img = e.target.closest?.(".msg-att-imgs img");
+    if (img && img.src) open_img_lightbox(img.src);
+  });
+})();
+
 function render_ask_attachments() {
   const box = $("askAttachPreview");
+  const wrap = document.querySelector("#askForm .ask-input-wrap");
   if (!box) return;
-  if (!pending_ai_images.length && !pending_ai_files.length) {
+  const hasAny = pending_ai_images.length > 0 || pending_ai_files.length > 0;
+  wrap?.classList.toggle("has-attachments", hasAny);
+  if (!hasAny) {
     box.classList.add("hide");
     box.innerHTML = "";
     sync_ask_idle();
@@ -3234,20 +3343,32 @@ function render_ask_attachments() {
   }
   box.classList.remove("hide");
   const imgsHtml = pending_ai_images.map((src, i) =>
-    `<div class="ask-thumb-item"><img src="${src}" alt="预览图"><button type="button" class="ask-att-del" data-del-img="${i}" aria-label="移除">×</button></div>`
+    `<div class="ask-thumb-item"><button type="button" class="ask-thumb-btn" data-zoom-img="${i}" title="点击放大查看图片"><img src="${src}" alt="预览图"></button><button type="button" class="ask-att-del" data-del-img="${i}" aria-label="移除图片" title="移除图片">×</button></div>`
   ).join("");
-  const filesHtml = pending_ai_files.map((f, i) =>
-    `<div class="ask-file-chip"><svg class="ico ico-xs" aria-hidden="true"><use href="#i-file-text"/></svg><span>${esc(f.name)}</span><button type="button" class="ask-att-del" data-del-file="${i}" aria-label="移除">×</button></div>`
-  ).join("");
+  const filesHtml = pending_ai_files.map((f, i) => {
+    const meta = get_att_file_meta(f.name);
+    const sub = f.loading
+      ? "正在解析内容…"
+      : [format_att_size(f.size), f.text ? `${Math.max(1, Math.round(f.text.length / 100) / 10)}k 字` : "已就绪"].filter(Boolean).join(" · ");
+    return `<div class="ask-file-chip${f.loading ? " is-loading" : ""}"><span class="ask-file-badge ${meta.cls}">${f.loading ? '<i class="ask-att-spin"></i>' : esc(meta.badge)}</span><div class="ask-file-meta"><span class="ask-file-name" title="${esc(f.name)}">${esc(f.name)}</span><small class="ask-file-sub">${esc(sub)}</small></div><button type="button" class="ask-att-del" data-del-file="${i}" aria-label="移除文件" title="移除文件">×</button></div>`;
+  }).join("");
   box.innerHTML = imgsHtml + filesHtml;
-  box.querySelectorAll("[data-del-img]").forEach(btn => {
+  box.querySelectorAll("[data-zoom-img]").forEach(btn => {
     btn.onclick = () => {
+      const src = pending_ai_images[Number(btn.dataset.zoomImg)];
+      if (src) open_img_lightbox(src);
+    };
+  });
+  box.querySelectorAll("[data-del-img]").forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
       pending_ai_images.splice(Number(btn.dataset.delImg), 1);
       render_ask_attachments();
     };
   });
   box.querySelectorAll("[data-del-file]").forEach(btn => {
-    btn.onclick = () => {
+    btn.onclick = e => {
+      e.stopPropagation();
       pending_ai_files.splice(Number(btn.dataset.delFile), 1);
       render_ask_attachments();
     };
@@ -3310,42 +3431,69 @@ async function handle_text_file_select(fileList) {
     }
     const fname = (f.name || "").toLowerCase();
     const ftype = (f.type || "").toLowerCase();
+    if (ftype.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/.test(fname)) {
+      await handle_image_select([f]);
+      continue;
+    }
+    const placeholder = { name: f.name, size: f.size || 0, text: "", loading: true };
+    pending_ai_files.push(placeholder);
+    render_ask_attachments();
+    const removePlaceholder = () => {
+      const idx = pending_ai_files.indexOf(placeholder);
+      if (idx >= 0) pending_ai_files.splice(idx, 1);
+    };
     try {
-      if (ftype.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp)$/.test(fname)) {
-        await handle_image_select([f]);
-        continue;
-      }
       if (ftype === "application/pdf" || fname.endsWith(".pdf")) {
-        toast(`正在解析 PDF：${f.name}…`);
         const res = await window.extract_pdf_for_schedule(f);
         if (res.text) {
-          pending_ai_files.push({ name: f.name, text: res.text.slice(0, 24000) });
+          placeholder.text = res.text.slice(0, 24000);
+          placeholder.loading = false;
         } else if (res.image) {
+          removePlaceholder();
           if (pending_ai_images.length < 3) pending_ai_images.push(res.image);
+        } else {
+          removePlaceholder();
+          toast("PDF 未提取到文字或页面图像");
         }
+        render_ask_attachments();
         continue;
       }
       if (fname.endsWith(".xlsx") || fname.endsWith(".xls")) {
-        toast(`正在解析表格：${f.name}…`);
         const res = await window.extract_xlsx_for_schedule(f);
-        if (res.text) pending_ai_files.push({ name: f.name, text: res.text.slice(0, 24000) });
+        if (res.text) {
+          placeholder.text = res.text.slice(0, 24000);
+          placeholder.loading = false;
+        } else {
+          removePlaceholder();
+        }
+        render_ask_attachments();
         continue;
       }
       if (fname.endsWith(".docx")) {
-        toast(`正在解析 Word：${f.name}…`);
         const res = await window.extract_docx_for_ai(f);
-        if (res.text) pending_ai_files.push({ name: f.name, text: res.text.slice(0, 24000) });
+        if (res.text) {
+          placeholder.text = res.text.slice(0, 24000);
+          placeholder.loading = false;
+        } else {
+          removePlaceholder();
+        }
+        render_ask_attachments();
         continue;
       }
       const txt = await f.text();
       if (!txt || /[\x00-\x08\x0E-\x1F]/.test(txt.slice(0, 200))) {
+        removePlaceholder();
         toast("暂不支持该二进制格式，请转为 PDF、Word、Excel 或截图");
+        render_ask_attachments();
         continue;
       }
-      pending_ai_files.push({ name: f.name, text: txt.slice(0, 24000) });
+      placeholder.text = txt.slice(0, 24000);
+      placeholder.loading = false;
     } catch (err) {
+      removePlaceholder();
       toast(err?.message || `读取 ${f.name} 失败`);
     }
+    render_ask_attachments();
   }
   render_ask_attachments();
 }
@@ -3369,6 +3517,20 @@ async function handle_text_file_select(fileList) {
   $("askCamBtn")?.addEventListener("click", () => { closePop(); $("askCamInput")?.click(); });
   $("askImgBtn")?.addEventListener("click", () => { closePop(); $("askImgInput")?.click(); });
   $("askFileBtn")?.addEventListener("click", () => { closePop(); $("askFileInput")?.click(); });
+  $("askSolveBtn")?.addEventListener("click", () => {
+    closePop();
+    const qEl = $("question");
+    if (qEl) {
+      const cur = qEl.value.trim();
+      if (!/^\/解题\b/.test(cur)) {
+        qEl.value = cur ? `/解题 ${cur}` : "/解题 ";
+        qEl.dispatchEvent(new Event("input", { bubbles: true }));
+        auto_resize_question();
+      }
+      qEl.focus();
+    }
+    toast("已进入解题引导：可直接输入题目，或点左下角 + 拍照/传题图");
+  });
 
   $("askCamInput")?.addEventListener("change", e => { handle_image_select(e.target.files); e.target.value = ""; });
   $("askImgInput")?.addEventListener("change", e => { handle_image_select(e.target.files); e.target.value = ""; });
@@ -3443,12 +3605,16 @@ $("askSubmitBtn")?.addEventListener("click", e => {
 $("askForm").onsubmit = async e => {
   e.preventDefault();
   if (ai_busy) return;
+  if (pending_ai_files.some(f => f.loading)) {
+    toast("文档正在解析中，请稍候 1~2 秒再发送");
+    return;
+  }
   let q = $("question").value.trim();
   const imgs = pending_ai_images.slice();
-  const files = pending_ai_files.slice();
+  const files = pending_ai_files.filter(f => f && f.text).slice();
   if (!q && !imgs.length && !files.length) return;
-  if (!q && imgs.length) q = "请帮我识别并解读这张图片的内容与办理要点。";
-  if (!q && files.length) q = "请帮我梳理并解读所附文档的核心内容。";
+  if (!q && imgs.length) q = "请帮我精准识别这张图片内容：若是学科题目请还原题干并分步详细解答，若是校务通知或课表请梳理重点。";
+  if (!q && files.length) q = "请帮我梳理并解读所附文档的核心内容（若包含习题请逐题详细解答）。";
   $("question").value = "";
   try { localStorage.removeItem(chat_draft_key_for()); } catch {}
   pending_ai_images = [];
@@ -10078,6 +10244,7 @@ async function apply_ai_schedule_action(rawText, toolsEl, opts = {}) {
   };
 
   const SLASH_COMMANDS = [
+    { cmd: "/解题", label: "拍照/文字解题", icon: "i-edit", desc: "支持文字题、拍题图与习题文档，分步详细推导并规范渲染公式", fill: "/解题 " },
     { cmd: "/查校规", label: "查校规", icon: "i-book", desc: "自动检索本校 117 份正式制度并必要时联网核验官网", fill: "请结合西安文理学院正式制度，告诉我：", model: "deepseek-flash" },
     { cmd: "/对比制度", label: "对比制度", icon: "i-sliders", desc: "横向对比两项制度或奖学金的申请条件与限制", fill: "请用清晰表格对比以下两项制度的申请条件、标准和注意事项：", model: "deepseek-v4-pro" },
     { cmd: "/算绩点", label: "算绩点", icon: "i-award", desc: "按本校五分制精确核算 GPA、学位余量与奖助资格", fill: "帮我按学校五分制精确核算 GPA 并评估学位和奖学金资格，并生成导入确认卡：" },

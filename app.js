@@ -454,14 +454,30 @@ $("togglePwd")?.addEventListener("click", e => {
   e.currentTarget.innerHTML = ico(is_pwd ? "eye-off" : "eye");
 });
 
+function handle_session_expired() {
+  if (typeof ai_abort_handler === "function") ai_abort_handler();
+  reset_schedule_session();
+  token = "";
+  me = null;
+  notices = [];
+  tasks = [];
+  clear_saved_auth(false);
+  $("auth")?.classList.remove("hide");
+  $("app")?.classList.add("hide");
+}
+
 async function api(path, opt = {}) {
+  const requestToken = token;
   let r;
   const ctrl = new AbortController();
   const killer = setTimeout(() => ctrl.abort(), opt.timeoutMs || 15000);
+  const forwardAbort = () => ctrl.abort(opt.signal.reason);
+  if (opt.signal?.aborted) forwardAbort();
+  else opt.signal?.addEventListener("abort", forwardAbort, { once: true });
   try {
     r = await fetch(api_base + path, {
       ...opt,
-      signal: opt.signal || ctrl.signal,
+      signal: ctrl.signal,
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: "Bearer " + token } : {}),
@@ -470,19 +486,20 @@ async function api(path, opt = {}) {
     });
   } catch (e) {
     clearTimeout(killer);
+    if (opt.signal?.aborted) throw e;
     if (e && e.name === "AbortError") throw Error("请求超时，请检查网络后重试。");
     throw Error("无法连接后端，请确认网络或 API 服务状态。");
+  } finally {
+    clearTimeout(killer);
+    opt.signal?.removeEventListener("abort", forwardAbort);
   }
   clearTimeout(killer);
   let d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const err = Error(d.detail || "请求失败");
     err.status = r.status;
-    if ((r.status === 401 || r.status === 403) && token) {
-      token = "";
-      clear_saved_auth(false);
-      $("auth")?.classList.remove("hide");
-      $("app")?.classList.add("hide");
+    if (r.status === 401 && token && token === requestToken) {
+      handle_session_expired();
       err.silent = true;
     }
     throw err;
@@ -547,6 +564,7 @@ $("quickDemoStudent")?.addEventListener("click", () => {
 });
 
 $("logout").onclick = () => {
+  reset_schedule_session();
   if (typeof ai_abort_handler === "function") ai_abort_handler();
   token = "";
   me = null;
@@ -604,6 +622,10 @@ $("profileForm")?.addEventListener("submit", async e => {
         ...(new_password ? { current_password, new_password } : {})
       })
     });
+    if (res.token) {
+      token = res.token;
+      try { localStorage.setItem("xz_token", res.token); } catch {}
+    }
     me = res.user || { ...me, display_name };
     $("userName").textContent = me.display_name;
     $("welcomeName").textContent = me.display_name;
@@ -1033,9 +1055,8 @@ async function enter(isBoot = false) {
   try {
     me = await api("/me");
   } catch (e) {
-    if (e.status === 401 || e.status === 403) {
-      token = "";
-      clear_saved_auth(false);
+    if (e.status === 401) {
+      handle_session_expired();
       await wait_assets_ready();
       if (isBoot && !boot_gate_done) {
         set_boot_progress(100, "请先登录账号", false);
@@ -1072,10 +1093,12 @@ async function enter(isBoot = false) {
       : Promise.resolve();
     const ai_req = Promise.race([check_ai(), new Promise(r => setTimeout(r, 4000))]).catch(() => {});
 
-    const data_req = Promise.all([api("/notices"), api("/tasks")]);
+    const data_req = Promise.allSettled([api("/notices"), api("/tasks")]);
     const [[n, t]] = await Promise.all([data_req, sched_req, ai_req, wait_assets_ready()]);
-    notices = Array.isArray(n) ? n : [];
-    tasks = Array.isArray(t) ? t : [];
+    if (!token || !me) return;
+    if (n.status === "fulfilled") notices = Array.isArray(n.value) ? n.value : [];
+    if (t.status === "fulfilled") tasks = Array.isArray(t.value) ? t.value : [];
+    if (n.status === "rejected" || t.status === "rejected") toast("部分数据暂未同步，已显示可用内容，稍后可重试。");
   } catch (e) {
     if (isBoot && !boot_gate_done) {
       set_boot_progress(60, (e && e.message ? e.message : "数据同步失败") + "，请点击重试", true);
@@ -3690,7 +3713,7 @@ $("askForm").onsubmit = async e => {
     if (bubble) {
       const wrap = document.createElement("div");
       wrap.className = "msg-att-imgs";
-      wrap.innerHTML = imgs.map(src => `<img src="${src}" alt="上传图片">`).join("");
+      wrap.innerHTML = imgs.filter(src => typeof src === "string" && /^data:image\//i.test(src)).map(src => `<img src="${esc(src)}" alt="上传图片">`).join("");
       bubble.prepend(wrap);
     }
   }
@@ -3825,6 +3848,7 @@ $("askForm").onsubmit = async e => {
     });
 
     if (!res.ok) {
+      if (res.status === 401) handle_session_expired();
       const err_json = await res.json().catch(() => ({}));
       throw new Error(err_json.detail || "请求失败（HTTP " + res.status + "）");
     }
@@ -3842,6 +3866,10 @@ $("askForm").onsubmit = async e => {
       if (full_answer) {
         render_streaming_bubble(false);
       }
+    } else if (!res.body) {
+      const text = await res.text();
+      full_answer = continue_from ? full_answer + text : text;
+      if (full_answer) render_streaming_bubble(false);
     } else {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -4016,6 +4044,8 @@ $("askForm").onsubmit = async e => {
         stop_err.name = "AbortError";
         throw stop_err;
       }
+      const tailChunk = decoder.decode();
+      if (tailChunk) { buffer += tailChunk; raw_fallback += tailChunk; }
       if (buffer.trim()) {
         process_line(buffer);
       }
@@ -5340,10 +5370,26 @@ const schedState = {
   editingIdx: -1,
   bound: false,
   saveTimer: null,
+  syncAbortCtrl: null,
+  dirty: false,
   lastMin: -1,
   isScrolling: false,
   scrollTimer: null
 };
+
+let schedSyncSeq = 0;
+
+function reset_schedule_session() {
+  ++schedSyncSeq;
+  clearTimeout(schedState.saveTimer);
+  clearTimeout(schedState.scrollTimer);
+  schedState.syncAbortCtrl?.abort();
+  Object.assign(schedState, {
+    startDate: "2026-08-31", totalWeeks: 18, courses: [], selectedWeek: 1, selectedDay: 1,
+    mobTab: "today", editingIdx: -1, saveTimer: null, syncAbortCtrl: null, dirty: false,
+    lastMin: -1, isScrolling: false, scrollTimer: null
+  });
+}
 
 function schedEsc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({
@@ -5423,30 +5469,43 @@ function schedSaveLocal() {
 }
 function schedQueueSync() {
   schedSaveLocal();
-  schedSetSyncLabel("正在同步…", true);
+  schedState.dirty = true;
+  const seq = ++schedSyncSeq;
   clearTimeout(schedState.saveTimer);
+  schedState.saveTimer = null;
+  schedState.syncAbortCtrl?.abort();
+  schedState.syncAbortCtrl = null;
+  if (!token) return;
+  schedSetSyncLabel("正在同步…", true);
   schedState.saveTimer = setTimeout(async () => {
+    if (seq !== schedSyncSeq || !token) return;
+    schedState.saveTimer = null;
+    const ctrl = new AbortController();
+    schedState.syncAbortCtrl = ctrl;
     try {
       await api("/schedule", {
-        method: "PUT",
-        body: JSON.stringify({
-          start_date: schedState.startDate,
-          total_weeks: schedState.totalWeeks,
-          courses: schedState.courses
-        })
+        method: "PUT", signal: ctrl.signal,
+        body: JSON.stringify({ start_date: schedState.startDate,
+          total_weeks: schedState.totalWeeks, courses: schedState.courses })
       });
+      if (seq !== schedSyncSeq || ctrl.signal.aborted) return;
+      schedState.dirty = false;
       schedSetSyncLabel("已同步云端", false);
     } catch {
-      schedSetSyncLabel("仅本地缓存", false);
+      if (seq === schedSyncSeq && !ctrl.signal.aborted) schedSetSyncLabel("仅本地缓存", false);
+    } finally {
+      if (seq === schedSyncSeq) schedState.syncAbortCtrl = null;
     }
   }, 450);
 }
 
 async function load_schedule() {
   bind_schedule_events();
-  // 先读本地缓存避免白屏
+  const loadSeq = schedSyncSeq;
+  const loadToken = token;
+  // 未完成保存时保留当前编辑；只在干净状态恢复缓存。
   try {
-    const raw = localStorage.getItem(schedCacheKey());
+    const raw = !schedState.dirty && !schedState.saveTimer ? localStorage.getItem(schedCacheKey()) : null;
     if (raw) {
       const d = JSON.parse(raw);
       if (d.start_date) schedState.startDate = d.start_date;
@@ -5457,7 +5516,8 @@ async function load_schedule() {
 
   try {
     const remote = await api("/schedule");
-    if (remote && Array.isArray(remote.courses)) {
+    if (loadSeq !== schedSyncSeq || loadToken !== token) return;
+    if (!schedState.dirty && !schedState.saveTimer && remote && Array.isArray(remote.courses)) {
       schedState.startDate = remote.start_date || schedState.startDate;
       schedState.totalWeeks = Number(remote.total_weeks) || 18;
       schedState.courses = remote.courses;
@@ -5465,7 +5525,8 @@ async function load_schedule() {
       schedSetSyncLabel("已同步云端", false);
     }
   } catch {
-    schedSetSyncLabel("离线缓存", false);
+    if (loadSeq !== schedSyncSeq || loadToken !== token) return;
+    if (!schedState.dirty && !schedState.saveTimer) schedSetSyncLabel("离线缓存", false);
   }
 
   const now = new Date();

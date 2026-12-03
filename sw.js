@@ -27,8 +27,18 @@ self.addEventListener("activate", e => {
 });
 
 self.addEventListener("fetch", e => {
-  if (e.request.method !== "GET" || e.request.url.includes("/api/")) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== "GET" || url.origin !== self.location.origin ||
+      url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
   e.respondWith(
-    fetch(e.request).catch(() => caches.match(e.request))
+    fetch(e.request).catch(async () => {
+      const cached = await caches.match(e.request);
+      if (cached) return cached;
+      if (e.request.mode === "navigate") {
+        const index = await caches.match("/index.html");
+        if (index) return index;
+      }
+      return Response.error();
+    })
   );
 });

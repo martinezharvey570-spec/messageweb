@@ -66,6 +66,7 @@ window.addEventListener("xz-token-renewed", e => {
 });
 
 function clear_saved_auth(mark_manual_logout = false) {
+  window.xzStoreSession?.("", "");
   try {
     document.documentElement.classList.remove("has-saved-auth");
     localStorage.removeItem("xz_token");
@@ -454,20 +455,45 @@ $("togglePwd")?.addEventListener("click", e => {
   e.currentTarget.innerHTML = ico(is_pwd ? "eye-off" : "eye");
 });
 
-function handle_session_expired() {
+let sessionEpoch = 0;
+function handle_session_expired(manual = false) {
+  ++sessionEpoch;
+  window.dispatchEvent(new Event("xz-session-end"));
+  window.close_ai_studio?.();
+  document.querySelectorAll("dialog[open]").forEach(d => d.close());
+  closeFloatingMenus();
   if (typeof ai_abort_handler === "function") ai_abort_handler();
   reset_schedule_session();
   token = "";
   me = null;
   notices = [];
   tasks = [];
-  clear_saved_auth(false);
+  clear_saved_auth(manual);
+  chat_history = [];
+  active_chat_session_id = "";
+  chat_sessions_cache = [];
+  chat_restored = false;
+  ai_todo_draft = [];
+  starred_notice_ids = new Set();
+  pending_ai_images = [];
+  pending_ai_files = [];
+  ai_abort_handler = null;
+  for (const id of ["question","homeAiInput","password","displayName","schedAiPasteText","schedImgFile"]) {
+    if ($(id)) $(id).value = "";
+  }
+  set_ask_busy(false);
+  render_ask_attachments();
+  auto_resize_question();
+  $("chatSessionsList")?.replaceChildren();
+  if ($("messages")) $("messages").innerHTML = welcome_html(false);
+  document.body.classList.remove("on-ai-page");
+  try { localStorage.removeItem(home_snap_last_key); } catch {}
   $("auth")?.classList.remove("hide");
   $("app")?.classList.add("hide");
 }
 
 async function api(path, opt = {}) {
-  const requestToken = token;
+  const requestToken = token, epoch = sessionEpoch;
   let r;
   const ctrl = new AbortController();
   const killer = setTimeout(() => ctrl.abort(), opt.timeoutMs || 15000);
@@ -495,6 +521,7 @@ async function api(path, opt = {}) {
   }
   clearTimeout(killer);
   let d = await r.json().catch(() => ({}));
+  if (epoch !== sessionEpoch) throw Object.assign(Error("会话已结束"), { silent: true, name: "AbortError" });
   if (!r.ok) {
     const err = Error(d.detail || "请求失败");
     err.status = r.status;
@@ -543,6 +570,8 @@ $("authForm").onsubmit = async e => {
       body: JSON.stringify(body)
     });
     token = d.token;
+    window.xzStoreSession?.(body.username, token);
+    $("password").value = "";
     try {
       sessionStorage.removeItem("xz_manual_logout_v1");
       localStorage.setItem("xz_token", token);
@@ -564,27 +593,7 @@ $("quickDemoStudent")?.addEventListener("click", () => {
 });
 
 $("logout").onclick = () => {
-  reset_schedule_session();
-  if (typeof ai_abort_handler === "function") ai_abort_handler();
-  token = "";
-  me = null;
-  notices = [];
-  tasks = [];
-  chat_history = [];
-  active_chat_session_id = "";
-  chat_sessions_cache = [];
-  chat_restored = false;
-  ai_todo_draft = [];
-  starred_notice_ids = new Set();
-  clear_saved_auth(true);
-  try {
-    localStorage.removeItem(home_snap_last_key);
-  } catch {}
-  const msg_box = $("messages");
-  if (msg_box) msg_box.innerHTML = welcome_html(false);
-  document.body.classList.remove("on-ai-page");
-  $("app").classList.add("hide");
-  $("auth").classList.remove("hide");
+  handle_session_expired(true);
   if ($("username")) $("username").value = "";
   if ($("password")) $("password").value = "";
   if ($("displayName")) $("displayName").value = "";
@@ -624,6 +633,7 @@ $("profileForm")?.addEventListener("submit", async e => {
     });
     if (res.token) {
       token = res.token;
+      window.xzStoreSession?.(me?.username, token);
       try { localStorage.setItem("xz_token", res.token); } catch {}
     }
     me = res.user || { ...me, display_name };
@@ -659,6 +669,7 @@ $("toggleAiConfig")?.addEventListener("click", () => {
   if (!bar) return;
   const is_open = bar.classList.toggle("open");
   $("toggleAiConfig").classList.toggle("added", is_open);
+  $("toggleAiConfig").setAttribute("aria-expanded",String(is_open));
   if (is_open) {
     requestAnimationFrame(() => window.sync_nav_sliders?.());
     setTimeout(() => window.sync_nav_sliders?.(), 60);
@@ -733,7 +744,7 @@ function get_ai_scroll_metrics() {
     let dist = Math.max(0, maxTop - top);
     if (msg_el && msg_el.lastElementChild) {
       const lastRect = msg_el.lastElementChild.getBoundingClientRect();
-      const visibleBottom = (window.innerHeight || vh) - 132;
+      const visibleBottom = $("askForm")?.getBoundingClientRect().top || (window.innerHeight || vh) - 132;
       const elDist = Math.max(0, Math.round(lastRect.bottom - visibleBottom));
       dist = Math.min(dist, elDist);
     }
@@ -793,7 +804,9 @@ function scroll_to_message_anchor(targetEl) {
   scroll_btn_lock_until = 0;
   if (m.isWindow) {
     const hdr = document.querySelector("main > header");
-    const hdrBottom = hdr ? Math.max(0, Math.round(hdr.getBoundingClientRect().bottom)) : 64;
+    const group = $("aiHeaderGroup");
+    const hdrBottom = Math.max(hdr?.getBoundingClientRect().bottom || 0,
+      group && getComputedStyle(group).position === "sticky" ? group.getBoundingClientRect().bottom : 0);
     const tRect = targetEl.getBoundingClientRect();
     const curTop = window.scrollY || window.pageYOffset || m.el.scrollTop || 0;
     const desiredTop = Math.max(0, Math.round(curTop + tRect.top - (hdrBottom + 12)));
@@ -877,7 +890,13 @@ function scroll_messages_to_bottom(force = false) {
 const TOOLBOX_PAGES = new Set(["parser", "academic", "guide", "schedtools"]);
 let last_toolbox_page = "parser";
 
+function closeFloatingMenus() {
+  $("chatSessionsPop")?.classList.add("hide");
+  $("chatHistoryBtn")?.setAttribute("aria-expanded","false");
+  document.querySelectorAll(".xz-select.open").forEach(el => el.classList.remove("open"));
+}
 function go(p) {
+  closeFloatingMenus();
   if (p === "toolbox") p = last_toolbox_page || "parser";
   if (p !== "ai" && typeof window.close_ai_studio === "function") window.close_ai_studio(true);
   const isToolbox = TOOLBOX_PAGES.has(p);
@@ -1056,7 +1075,6 @@ async function enter(isBoot = false) {
     me = await api("/me");
   } catch (e) {
     if (e.status === 401) {
-      handle_session_expired();
       await wait_assets_ready();
       if (isBoot && !boot_gate_done) {
         set_boot_progress(100, "请先登录账号", false);
@@ -2138,6 +2156,7 @@ async function check_ai() {
     $("aiStatus").classList.toggle("ready", d.ai_configured);
     apply_kb_count(d.knowledge_files, d.knowledge_chunks);
   } catch {
+    $("aiStatus").classList.remove("ready");
     $("aiStatus").textContent = "离线";
   }
 }
@@ -3685,6 +3704,7 @@ $("askSubmitBtn")?.addEventListener("click", e => {
 $("askForm").onsubmit = async e => {
   e.preventDefault();
   if (ai_busy) return;
+  const askEpoch = sessionEpoch;
   if (pending_ai_files.some(f => f.loading)) {
     toast("文档正在解析中，请稍候 1~2 秒再发送");
     return;
@@ -3704,6 +3724,7 @@ $("askForm").onsubmit = async e => {
 
   if (window.innerWidth < 761) {
     $("aiOptionsBar")?.classList.remove("open");
+    $("toggleAiConfig")?.setAttribute("aria-expanded","false");
     $("toggleAiConfig")?.classList.remove("added");
   }
 
@@ -3848,7 +3869,7 @@ $("askForm").onsubmit = async e => {
     });
 
     if (!res.ok) {
-      if (res.status === 401) handle_session_expired();
+      if (res.status === 401 && askEpoch === sessionEpoch) handle_session_expired();
       const err_json = await res.json().catch(() => ({}));
       throw new Error(err_json.detail || "请求失败（HTTP " + res.status + "）");
     }
@@ -3876,6 +3897,7 @@ $("askForm").onsubmit = async e => {
       let buffer = "";
       let raw_fallback = "";
       const isProInitial = ($("aiModel")?.value || "") === "deepseek-v4-pro";
+      const streamDeadline = Date.now() + 300000;
       let idle_ms = Number(window.XZ_AI_IDLE_MS) || (isProInitial ? 95000 : 45000);
 
       const process_line = line => {
@@ -3896,6 +3918,11 @@ $("askForm").onsubmit = async e => {
           return;
         }
 
+        if (parsed.type === "status") {
+          const label = bubble.querySelector(".ai-thinking-status span");
+          if (label && parsed.label) label.textContent = String(parsed.label);
+          return;
+        }
         if (parsed.type === "meta") {
           if (parsed.model) meta_model = String(parsed.model);
           sources = parsed.sources || [];
@@ -4011,7 +4038,7 @@ $("askForm").onsubmit = async e => {
             const e = new Error("idle-timeout");
             e.name = "IdleTimeout";
             reject(e);
-          }, idle_ms);
+          }, Math.min(idle_ms, Math.max(0, streamDeadline - Date.now())));
         });
         let chunk;
         try {
@@ -4029,7 +4056,7 @@ $("askForm").onsubmit = async e => {
         const { done, value } = chunk;
         if (done) break;
         const isProStream = meta_model === "deepseek-v4-pro" || ($("aiModel")?.value || "") === "deepseek-v4-pro";
-        idle_ms = Number(window.XZ_AI_IDLE_MS) || (isProStream ? 80000 : 28000);
+        idle_ms = Number(window.XZ_AI_IDLE_MS) || (isProStream ? 105000 : 60000);
         const chunk_text = decoder.decode(value, { stream: true });
         raw_fallback += chunk_text;
         buffer += chunk_text;
@@ -4230,6 +4257,7 @@ $("askForm").onsubmit = async e => {
 
   try {
     await ask_with_continuation();
+    if (askEpoch !== sessionEpoch) return;
     if (aborted) {
       handle_stopped();
     } else if (cut_by_timeout && !full_answer.trim()) {
@@ -4245,6 +4273,7 @@ $("askForm").onsubmit = async e => {
       }
     }
   } catch (err) {
+    if (askEpoch !== sessionEpoch) return;
     const is_abort = err && (err.name === "AbortError" || /aborted|abort/i.test(String(err.message || "")));
     const is_network_err =
       err instanceof TypeError ||
@@ -4261,6 +4290,7 @@ $("askForm").onsubmit = async e => {
       bubble.innerHTML = `<div class="ai-thinking-status"><span>${ico("refresh", "ico-xs")}网络波动，正在自动重试</span><span class="pulse-dots"><i></i><i></i><i></i></span></div>`;
       try {
         await ask_with_continuation();
+    if (askEpoch !== sessionEpoch) return;
         if (aborted) handle_stopped();
         else finalize();
       } catch (err2) {
@@ -4270,6 +4300,7 @@ $("askForm").onsubmit = async e => {
       bubble.innerHTML = `<span style="color:#d92d20">${ico("alert", "ico-xs")}请求出错：${esc(friendly_error(err))}</span>`;
     }
   } finally {
+    if (askEpoch !== sessionEpoch) return;
     wrap.classList.remove("is-generating");
     ai_abort_handler = null;
     set_ask_busy(false);
@@ -4783,14 +4814,15 @@ sync_school_ui();
   // 提问输入框未发送草稿自动保存（防切换/刷新丢失）
   const qBox = $("question");
   if (qBox) {
-    const saveDraft = debounce(() => {
+    const saveDraft = debounce(epoch => {
+      if (epoch !== sessionEpoch) return;
       try {
         const v = qBox.value;
         if (v && v.trim()) localStorage.setItem(chat_draft_key_for(), v);
         else localStorage.removeItem(chat_draft_key_for());
       } catch {}
     }, 220);
-    qBox.addEventListener("input", saveDraft);
+    qBox.addEventListener("input", () => saveDraft(sessionEpoch));
   }
 })();
 
@@ -4906,7 +4938,15 @@ function enhance_selects(root = document) {
       e.stopPropagation();
       const willOpen = !wrap.classList.contains("open");
       document.querySelectorAll(".xz-select.open").forEach(o => o.classList.remove("open"));
-      if (willOpen) wrap.classList.add("open");
+      if (willOpen) {
+        const rect = trigger.getBoundingClientRect();
+        const above = rect.top - (document.querySelector("main > header")?.getBoundingClientRect().bottom || 0) - 10;
+        const below = window.innerHeight - rect.bottom - 80;
+        const up = below < 210 && above > below;
+        wrap.classList.toggle("drop-up", up);
+        menu.style.setProperty("max-height", Math.max(44, Math.min(270, up ? above : below)) + "px", "important");
+        wrap.classList.add("open");
+      }
     };
 
     wrap.appendChild(trigger);
@@ -4997,7 +5037,38 @@ document.querySelectorAll("[data-goto-task]").forEach(b => {
   } catch {
     document.body.classList.remove("ai-panel-collapsed");
   }
-  syncBtnState();
+  const syncLayout = () => {
+    if (innerWidth >= 761) return syncBtnState();
+    const open = !!$("aiOptionsBar")?.classList.contains("open");
+    btn?.classList.toggle("added",open);
+    btn?.setAttribute("aria-expanded",String(open));
+    if (btn) btn.title = "模式选项";
+  };
+  syncLayout();
+  matchMedia("(min-width:761px)").addEventListener?.("change",syncLayout);
+  const header = document.querySelector("main > header"), form = $("askForm"), group = $("aiHeaderGroup");
+  const measure = () => {
+    const style = document.documentElement.style;
+    if (group) style.setProperty("--ai-tools-height", (getComputedStyle(group).position === "sticky" ? group.offsetHeight : 0)+"px");
+    if (header?.offsetHeight) style.setProperty("--app-header-height",header.offsetHeight+"px");
+    if (form?.offsetHeight && document.body.classList.contains("on-ai-page")) sync_scroll_btn(true);
+    if (form?.offsetHeight) style.setProperty("--chat-reserve", Math.max(0,innerHeight-form.getBoundingClientRect().top+16)+"px");
+  };
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(measure);
+    [header,form,group].filter(Boolean).forEach(el => observer.observe(el));
+  }
+  window.visualViewport?.addEventListener("resize",measure);
+  window.addEventListener("resize",measure);
+  document.addEventListener("scroll", e => {
+    if (!e.target.closest?.(".xz-select-menu,#chatSessionsPop")) closeFloatingMenus();
+  },{capture:true, passive:true});
+  const status = $("aiStatus"), small = $("aiMobileStatus");
+  if (status && small) {
+    const mirror = () => { small.textContent = status.textContent; small.className = status.className; };
+    new MutationObserver(mirror).observe(status,{attributes:true,childList:true,subtree:true,characterData:true});
+    mirror();
+  }
   btn?.addEventListener("click", () => {
     if (window.innerWidth >= 761) {
       const collapsed = document.body.classList.toggle("ai-panel-collapsed");
@@ -5061,13 +5132,16 @@ document.querySelectorAll("[data-goto-task]").forEach(b => {
       const pr = pop.getBoundingClientRect();
       const vw = window.innerWidth || document.documentElement.clientWidth || 360;
       const vh = window.innerHeight || document.documentElement.clientHeight || 800;
-      const safeBottom = vw <= 760 && !inp.closest("dialog") ? 82 : 14;
+      const safeBottom = vw <= 1000 && hostRoot === document.body ? 82 : 14;
+      const safeTop = hostRoot === document.body ? (document.querySelector("main > header")?.getBoundingClientRect().bottom || 0) + 10 : 12;
+      pop.style.maxHeight = Math.max(70, vh - safeTop - safeBottom) + "px";
+      pop.style.overflowY = "auto";
       const left = Math.max(12, Math.min(vw - pr.width - 12, tr.left));
       let top = tr.bottom + 6;
-      if (top + pr.height > vh - safeBottom && tr.top - pr.height - 6 >= 12) {
+      if (top + pr.height > vh - safeBottom && tr.top - pr.height - 6 >= safeTop) {
         top = tr.top - pr.height - 6;
-      } else if (top + pr.height > vh - 12) {
-        top = Math.max(12, vh - pr.height - 12);
+      } else if (top + pr.height > vh - safeBottom) {
+        top = Math.max(safeTop, vh - pr.height - safeBottom);
       }
       pop.style.left = Math.round(left) + "px";
       pop.style.top = Math.round(top) + "px";
@@ -5381,6 +5455,7 @@ let schedSyncSeq = 0;
 
 function reset_schedule_session() {
   ++schedSyncSeq;
+  schedState.version = null;
   clearTimeout(schedState.saveTimer);
   clearTimeout(schedState.scrollTimer);
   schedState.syncAbortCtrl?.abort();
@@ -5458,75 +5533,103 @@ function schedSetSyncLabel(text, saving) {
   el.textContent = text;
   el.classList.toggle("is-saving", !!saving);
 }
+function schedPayload() {
+  return { start_date:schedState.startDate, total_weeks:schedState.totalWeeks,
+    courses:schedState.courses, base_updated_at:schedState.version ?? null };
+}
 function schedSaveLocal() {
   try {
-    localStorage.setItem(schedCacheKey(), JSON.stringify({
-      start_date: schedState.startDate,
-      total_weeks: schedState.totalWeeks,
-      courses: schedState.courses
-    }));
-  } catch {}
+    localStorage.setItem(schedCacheKey(),JSON.stringify({...schedPayload(),dirty:schedState.dirty}));
+    return true;
+  } catch { return false; }
 }
 function schedQueueSync() {
-  schedSaveLocal();
+  ++schedSyncSeq;
   schedState.dirty = true;
-  const seq = ++schedSyncSeq;
+  if (!schedSaveLocal()) toast("本地空间不足，课表同步前请勿关闭页面");
   clearTimeout(schedState.saveTimer);
-  schedState.saveTimer = null;
-  schedState.syncAbortCtrl?.abort();
-  schedState.syncAbortCtrl = null;
-  if (!token) return;
-  schedSetSyncLabel("正在同步…", true);
-  schedState.saveTimer = setTimeout(async () => {
-    if (seq !== schedSyncSeq || !token) return;
-    schedState.saveTimer = null;
-    const ctrl = new AbortController();
-    schedState.syncAbortCtrl = ctrl;
-    try {
-      await api("/schedule", {
-        method: "PUT", signal: ctrl.signal,
-        body: JSON.stringify({ start_date: schedState.startDate,
-          total_weeks: schedState.totalWeeks, courses: schedState.courses })
-      });
-      if (seq !== schedSyncSeq || ctrl.signal.aborted) return;
-      schedState.dirty = false;
-      schedSetSyncLabel("已同步云端", false);
-    } catch {
-      if (seq === schedSyncSeq && !ctrl.signal.aborted) schedSetSyncLabel("仅本地缓存", false);
-    } finally {
-      if (seq === schedSyncSeq) schedState.syncAbortCtrl = null;
-    }
-  }, 450);
+  schedSetSyncLabel("正在同步…",true);
+  schedState.saveTimer = setTimeout(syncSchedule,450);
 }
-
+async function syncSchedule() {
+  schedState.saveTimer = null;
+  if (!token || !schedState.dirty || schedState.syncAbortCtrl) return;
+  if (schedState.version == null) return load_schedule();
+  const seq = schedSyncSeq;
+  const ctrl = schedState.syncAbortCtrl = new AbortController();
+  try {
+    const result = await api("/schedule",{method:"PUT",signal:ctrl.signal,body:JSON.stringify(schedPayload())});
+    if (ctrl.signal.aborted) return;
+    schedState.version = result.updated_at;
+    if (seq === schedSyncSeq && result.count === schedState.courses.length) {
+      schedState.dirty = false;
+      schedSetSyncLabel("已同步云端",false);
+    } else if (seq === schedSyncSeq) { schedSetSyncLabel("部分未同步",false); toast(`有 ${schedState.courses.length-result.count} 条课程未通过校验，已保留本地编辑`); }
+    schedSaveLocal();
+  } catch (err) {
+    if (ctrl.signal.aborted) return;
+    if (err.status === 409) {
+      schedState.syncAbortCtrl = null;
+      return load_schedule();
+    }
+    const msg = schedSaveLocal() ? "课表仅保存在本机，联网后重试" : "课表保存失败，请勿关闭页面";
+    schedSetSyncLabel(msg,false);
+    toast(msg);
+  } finally {
+    if (schedState.syncAbortCtrl === ctrl) {
+      schedState.syncAbortCtrl = null;
+      if (seq !== schedSyncSeq && !schedState.saveTimer) void syncSchedule();
+    }
+  }
+}
+window.addEventListener("online",()=>{ if (me && schedState.dirty) void load_schedule(); });
+let scheduleLoadId = 0;
 async function load_schedule() {
   bind_schedule_events();
-  const loadSeq = schedSyncSeq;
-  const loadToken = token;
-  // 未完成保存时保留当前编辑；只在干净状态恢复缓存。
+  if (schedState.syncAbortCtrl) return;
+  const id = ++scheduleLoadId, seq = schedSyncSeq;
+  const stale = () => id !== scheduleLoadId || seq !== schedSyncSeq || schedState.syncAbortCtrl;
+  function apply(d) {
+    schedState.startDate = d.start_date || schedState.startDate;
+    schedState.totalWeeks = Number(d.total_weeks) || 18;
+    schedState.courses = d.courses;
+  }
   try {
-    const raw = !schedState.dirty && !schedState.saveTimer ? localStorage.getItem(schedCacheKey()) : null;
-    if (raw) {
-      const d = JSON.parse(raw);
-      if (d.start_date) schedState.startDate = d.start_date;
-      if (d.total_weeks) schedState.totalWeeks = Number(d.total_weeks) || 18;
-      if (Array.isArray(d.courses)) schedState.courses = d.courses;
+    const d = !schedState.dirty && JSON.parse(localStorage.getItem(schedCacheKey()) || "null");
+    if (Array.isArray(d?.courses)) {
+      apply(d);
+      schedState.version = d.base_updated_at ?? null;
+      schedState.dirty = !!d.dirty;
     }
   } catch {}
-
   try {
     const remote = await api("/schedule");
-    if (loadSeq !== schedSyncSeq || loadToken !== token) return;
-    if (!schedState.dirty && !schedState.saveTimer && remote && Array.isArray(remote.courses)) {
-      schedState.startDate = remote.start_date || schedState.startDate;
-      schedState.totalWeeks = Number(remote.total_weeks) || 18;
-      schedState.courses = remote.courses;
+    if (stale() || !Array.isArray(remote?.courses)) return;
+    const version = remote.updated_at || "";
+    let conflict = false;
+    if (schedState.dirty && (schedState.version ?? "") !== version) {
+      const same = remote.start_date === schedState.startDate && remote.total_weeks === schedState.totalWeeks
+        && JSON.stringify(remote.courses) === JSON.stringify(schedState.courses);
+      if (same) schedState.dirty = false;
+      else if (confirm("云端课表已变更。确定用本机课表覆盖云端吗？取消将保留两份，暂不同步。")) {
+        schedState.version = version;
+      } else if (confirm("改用云端课表并放弃本机未同步修改吗？取消将继续保留两份。")) {
+        schedState.dirty = false;
+      } else {
+        schedSetSyncLabel("版本冲突，保留本机编辑",false);
+        conflict = true;
+      }
+    }
+    if (!conflict) schedState.version = version;
+    if (schedState.dirty) { if (!conflict) schedQueueSync(); }
+    else {
+      apply(remote);
       schedSaveLocal();
       schedSetSyncLabel("已同步云端", false);
     }
   } catch {
-    if (loadSeq !== schedSyncSeq || loadToken !== token) return;
-    if (!schedState.dirty && !schedState.saveTimer) schedSetSyncLabel("离线缓存", false);
+    if (stale()) return;
+    schedSetSyncLabel(schedState.dirty ? "本机修改待同步" : "离线缓存",false);
   }
 
   const now = new Date();
@@ -6343,7 +6446,24 @@ async function compress_sched_image_slices(file) {
   let activeSchedAiCtrl = null;
   let schedAiUserAborted = false;
 
+  function resetParsePreview() {
+    pendingParsedHealth = pendingParsedWorkload = pendingStartDate = null;
+    pendingParsedDiffSummary = "";
+    pendingParsedSelfHealed = false;
+    pendingParsedCourses = null;
+    pendingParsedWarnings = [];
+    pendingParsedNotes = "";
+    pendingRefineUndoSnapshot = null;
+    editingParsedIdx = -1;
+    render_ai_parsed_workbench();
+  }
+  window.addEventListener("xz-session-end", () => {
+    stop_sched_ai_task(false);
+    pendingAiFiles = [];
+    resetParsePreview();
+  });
   const set_sched_ai_running = running => {
+    if ($("schedAiConfirmBtn")) $("schedAiConfirmBtn").disabled = !!running;
     const runBtn = $("schedAiRunBtn");
     const stopBtn = $("schedAiStopBtn");
     if (runBtn) runBtn.disabled = !!running;
@@ -6353,6 +6473,8 @@ async function compress_sched_image_slices(file) {
   const stop_sched_ai_task = (showTip = true) => {
     if (!activeSchedAiCtrl) return;
     schedAiUserAborted = true;
+    if (!aiImportRefining) resetParsePreview();
+    else { aiImportRefining = false; render_ai_parsed_workbench(); }
     try { activeSchedAiCtrl.abort(); } catch {}
     activeSchedAiCtrl = null;
     set_sched_ai_running(false);
@@ -6367,6 +6489,7 @@ async function compress_sched_image_slices(file) {
   $("scheduleAiImportDialog")?.addEventListener("close", () => {
     if (activeSchedAiCtrl) stop_sched_ai_task(false);
   });
+  let pendingStartDate = null;
   let pendingParsedNotes = "";
   let pendingParsedHealth = null;
   let pendingParsedSelfHealed = false;
@@ -6407,7 +6530,7 @@ async function compress_sched_image_slices(file) {
         ts: Date.now(),
         courses: list,
         warnings: normalize_ai_warnings(pendingParsedWarnings),
-        notes: pendingParsedNotes || ""
+        startDate: pendingStartDate, notes: pendingParsedNotes || ""
       }));
     } catch {}
   }
@@ -6702,6 +6825,8 @@ async function compress_sched_image_slices(file) {
         signal: ctrl.signal
       });
       const res = await resp.json().catch(() => ({}));
+      if (activeSchedAiCtrl !== ctrl) return;
+      if (resp.status === 401) return handle_session_expired();
       if (!resp.ok) throw new Error(res?.detail || res?.error || "课表修正失败，请重试");
       const updated = Array.isArray(res?.courses) ? res.courses : [];
       pendingRefineUndoSnapshot = pendingParsedCourses.map(c => ({ ...c }));
@@ -6718,6 +6843,7 @@ async function compress_sched_image_slices(file) {
       set_ai_import_status(summary);
       toast(summary);
     } catch (err) {
+      if (activeSchedAiCtrl !== ctrl) return;
       aiImportRefining = false;
       render_ai_parsed_workbench();
       if (schedAiUserAborted) {
@@ -6729,8 +6855,7 @@ async function compress_sched_image_slices(file) {
       }
     } finally {
       clearTimeout(timer);
-      if (activeSchedAiCtrl === ctrl) activeSchedAiCtrl = null;
-      set_sched_ai_running(false);
+      if (activeSchedAiCtrl === ctrl) { activeSchedAiCtrl = null; set_sched_ai_running(false); }
     }
   }
 
@@ -6846,6 +6971,7 @@ async function compress_sched_image_slices(file) {
       ? load_ai_import_draft()
       : null;
     if (savedDraft) {
+      pendingStartDate = savedDraft.startDate || null;
       pendingParsedCourses = savedDraft.courses;
       pendingParsedWarnings = normalize_ai_warnings(savedDraft.warnings);
       pendingParsedNotes = String(savedDraft.notes || "");
@@ -6968,6 +7094,8 @@ async function compress_sched_image_slices(file) {
       if (!save_inline_wb_editor(editingParsedIdx)) return;
     }
     const mode = document.querySelector('input[name="schedImportMode"]:checked')?.value || "merge";
+    if (pendingStartDate) schedState.startDate = pendingStartDate;
+    pendingStartDate = null;
     schedState.courses = mode === "replace" ? pendingParsedCourses : [...schedState.courses, ...pendingParsedCourses];
     const count = pendingParsedCourses.length;
     pendingParsedCourses = null;
@@ -6978,7 +7106,7 @@ async function compress_sched_image_slices(file) {
     schedQueueSync();
     render_schedule_all();
     $("scheduleAiImportDialog")?.close();
-    toast(`已确认导入 ${count} 条课程并同步云端`);
+    toast(`已确认导入 ${count} 条课程，正在同步`);
   });
 
   $("schedImgFile")?.addEventListener("change", e => {
@@ -7188,6 +7316,7 @@ async function compress_sched_image_slices(file) {
     const mode = document.querySelector('input[name="schedImportMode"]:checked')?.value || "merge";
     const btn = $("schedAiRunBtn");
     schedAiUserAborted = false;
+    resetParsePreview();
     set_sched_ai_running(true);
     set_ai_import_status("正在准备高清识图与课表解析…");
     schedSetSyncLabel("AI 深度解析中…", true);
@@ -7229,6 +7358,7 @@ async function compress_sched_image_slices(file) {
           if (pasted) payload.text = (payload.text ? payload.text + "\n" : "") + pasted;
         } else if (fname.endsWith(".json")) {
           const raw = await first.text();
+          if (activeSchedAiCtrl !== ctrl) return;
           try {
             const j = JSON.parse(raw);
             const arr = Array.isArray(j) ? j : (Array.isArray(j.courses) ? j.courses : null);
@@ -7237,7 +7367,7 @@ async function compress_sched_image_slices(file) {
               pendingParsedWarnings = audit_parsed_courses_client(arr);
               pendingParsedNotes = "已直接载入标准课表文件，可在下方核对或修改后确认导入。";
               editingParsedIdx = -1;
-              if (j.startDate) schedState.startDate = j.startDate;
+              pendingStartDate = j.startDate || null;
               render_ai_parsed_workbench();
               set_ai_import_status(`已解析出 ${arr.length} 条课程，核对无误后点击“确认导入课表”。`);
               return;
@@ -7284,6 +7414,8 @@ async function compress_sched_image_slices(file) {
         signal: ctrl.signal
       });
 
+      if (activeSchedAiCtrl !== ctrl) return;
+      if (resp.status === 401) return handle_session_expired();
       const ct = (resp.headers.get("content-type") || "").toLowerCase();
       let res = null;
 
@@ -7293,10 +7425,10 @@ async function compress_sched_image_slices(file) {
         let buf = "";
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
-          buf += dec.decode(value, { stream: true });
+          if (activeSchedAiCtrl !== ctrl) return;
+          buf += done ? dec.decode() : dec.decode(value, { stream: true });
           const lines = buf.split("\n");
-          buf = lines.pop() || "";
+          buf = done ? "" : lines.pop() || "";
           for (const rawLine of lines) {
             const line = rawLine.trim();
             if (!line.startsWith("data:")) continue;
@@ -7309,29 +7441,26 @@ async function compress_sched_image_slices(file) {
               const sec = Number.isFinite(ev.elapsed) ? ev.elapsed : Math.round((Date.now() - startedAt) / 1000);
               set_ai_import_status(`${lastStage}（已用时 ${sec} 秒）`);
             } else if (ev.type === "course" && ev.course) {
-              if (!Array.isArray(pendingParsedCourses)) pendingParsedCourses = [];
-              pendingParsedCourses.push(ev.course);
-              lastStage = `已实时识别 ${pendingParsedCourses.length} 门课程：${ev.course.name || ""}`;
-              set_ai_import_status(lastStage);
-              if (pendingParsedCourses.length === 1 || pendingParsedCourses.length % 3 === 0) {
-                render_ai_parsed_workbench();
-              }
+              set_ai_import_status("已识别课程：" + (ev.course.name || "") + "，正在核对完整课表…");
             } else if (ev.type === "result") {
               res = ev;
             } else if (ev.type === "error") {
-              throw new Error(ev.error || "课表解析失败");
+              throw new Error(ev.detail || ev.error || "课表解析失败");
             }
           }
+          if (done) break;
         }
       } else {
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data?.error || data?.message || `课表解析失败（HTTP ${resp.status}）`);
+        if (!resp.ok) throw new Error(data?.detail || data?.error || data?.message || `课表解析失败（HTTP ${resp.status}）`);
         res = data;
       }
 
+      if (activeSchedAiCtrl !== ctrl) return;
       const parsed = Array.isArray(res?.courses) ? res.courses : [];
       if (!parsed.length) {
-        set_ai_import_status("未识别到有效课程，请确认内容清晰或尝试直接粘贴文字", true);
+        resetParsePreview();
+        set_ai_import_status(!res ? "解析连接中断，未收到完整课表，请重试" : "未识别到有效课程，请确认内容清晰或尝试直接粘贴文字", true);
         return;
       }
 
@@ -7350,6 +7479,8 @@ async function compress_sched_image_slices(file) {
         ? `识别完成！共 ${parsed.length} 条课程（含 ${pendingParsedWarnings.length} 处提醒），修改核对后点“确认导入课表”。`
         : `识别完成！共 ${parsed.length} 条课程，可在下方微调或直接点击“确认导入课表”。`);
     } catch (err) {
+      if (activeSchedAiCtrl !== ctrl) return;
+      resetParsePreview();
       if (schedAiUserAborted) {
         schedSetSyncLabel("已停止解析", false);
         set_ai_import_status("已停止本次 AI 导入，可重新选择文件或再次识别");
@@ -7363,8 +7494,7 @@ async function compress_sched_image_slices(file) {
     } finally {
       if (localTick) clearInterval(localTick);
       if (timeoutId) clearTimeout(timeoutId);
-      if (activeSchedAiCtrl === ctrl) activeSchedAiCtrl = null;
-      set_sched_ai_running(false);
+      if (activeSchedAiCtrl === ctrl) { activeSchedAiCtrl = null; set_sched_ai_running(false); }
     }
   });
 

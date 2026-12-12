@@ -1,11 +1,11 @@
-﻿const CACHE_NAME = "xiaowu-zhili-v1173";
+﻿const CACHE_NAME = "xiaowu-zhili-v1174";
 const ASSETS = [
   "/",
   "/index.html",
-  "/style.css?v=1.173",
-  "/app.js?v=1.173",
+  "/style.css?v=1.174",
+  "/app.js?v=1.174",
   "/config.js?v=1.104",
-  "/android-bridge.js?v=1.104",
+  "/android-bridge.js?v=1.174",
   "/manifest.json",
   "/icon-192.png",
   "/icon-512.png"
@@ -14,14 +14,14 @@ const ASSETS = [
 self.addEventListener("install", e => {
   self.skipWaiting();
   e.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS).catch(() => {}))
+    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS))
   );
 });
 
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith("xiaowu-zhili-v") && k !== CACHE_NAME).map(k => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });

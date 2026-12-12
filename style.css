@@ -11648,7 +11648,6 @@ html.dark .sched-sub-card {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(255, 255, 255, 0.10), 0 4px 12px rgba(0, 0, 0, 0.28) !important;
 }
 .panel:has(.xz-cal-pop.open),
-.panel:has(.xz-select.open),
 .sched-manage-card:has(.xz-cal-pop.open),
 .sched-field:has(.xz-cal-pop.open),
 dialog:has(.xz-cal-pop.open),
@@ -19810,6 +19809,7 @@ html.dark .home-ai-send.is-idle {
    ========================================================================== */
 
 /* 修复桌面端收起参数时 #aiPage .suggestions-bar 被 min-height: 46px 撑出的 46px 空白带与残留边条 Bug */
+@media (min-width:761px) {
 body.on-ai-page.ai-panel-collapsed #aiPage #aiOptionsBar,
 body.on-ai-page.ai-panel-collapsed #aiPage .suggestions-bar {
   height: 0 !important;
@@ -19827,6 +19827,7 @@ body.on-ai-page.ai-panel-collapsed #aiPage .suggestions-bar {
   pointer-events: none !important;
 }
 
+}
 /* 确保分段滑槽中的激活按钮文字永远 crisp 纯白，绝不覆盖底层 .lg-slide-pill.is-blue 立体液态蓝滑块 */
 #aiOptionsBar .ai-seg .ai-seg-btn.active {
   color: #ffffff !important;
@@ -20490,15 +20491,6 @@ dialog::backdrop {
   }
   #aiPage .chatintro {
     gap: 6px !important;
-  }
-  #aiPage .aiicon {
-    width: 26px !important;
-    height: 26px !important;
-    border-radius: 8px !important;
-  }
-  #aiPage .aiicon .ico {
-    width: 14px !important;
-    height: 14px !important;
   }
   #aiPage .chatintro-title-row {
     gap: 5px !important;
@@ -21374,4 +21366,79 @@ body.on-ai-page #askForm .ask-input-wrap {
     font-size: 12px !important;
     z-index: 26 !important;
   }
+}
+
+@media(max-width:760px){
+  #messages .welcome-bubble-head b,#messages .welcome-foot,#messages .welcome-item small {text-wrap:balance!important}
+  #aiHeaderGroup #aiPresetSeg .ai-seg-btn {box-sizing:border-box!important;width:44px!important;padding-inline:4px!important}
+}
+@media(max-width:350px){#aiHeaderGroup #aiPresetSeg .ai-seg-btn {width:38px!important}}
+@media(max-width:960px){
+  body.on-ai-page #toast.toast {top:calc(var(--app-header-height,58px) + var(--ai-tools-height,0px) + 8px)!important;pointer-events:none}
+}
+@media(max-width:760px){
+  #aiHeaderGroup #aiOptionsBar .ai-seg-group:has(#aiSchoolBtn) {max-width:calc(100% - 191px)!important}
+}
+@media(max-width:385px){
+  #aiHeaderGroup #aiOptionsBar .ai-seg-group:has(#aiSchoolBtn) {max-width:calc(100% - 150px)!important}
+}
+@media(max-width:350px){
+  #aiHeaderGroup #aiOptionsBar .ai-seg-group:has(#aiSchoolBtn) {max-width:calc(100% - 133px)!important}
+}
+/* 移动端双层导航。标题与展开的选项共享吸顶位置。 */
+#aiHeaderGroup { display: contents; }
+#aiMobileStatus { display: none; }
+body .panel:has(.xz-select.open), body .panel:has(.xz-cal-pop.open) { overflow: visible !important; }
+body .xz-select.open { z-index: 22 !important; }
+body .xz-select-menu { max-width: calc(100vw - 24px); overscroll-behavior: contain; }
+body .xz-select.open.drop-up .xz-select-menu { top:auto !important; bottom:calc(100% + 6px); }
+@media(max-width:960px) {
+  body.on-ai-page #aiPage #aiHeaderGroup {
+    display:block; position:sticky; top:var(--app-header-height,calc(58px + var(--safe-top)));
+    z-index:19; isolation:isolate; background:var(--bg); box-shadow:0 5px 10px -11px rgba(20,45,70,.28);
+  }
+  #aiHeaderGroup .chat-topbar { z-index:auto; }
+  body.on-ai-page #messages {padding-bottom: max(150px,var(--chat-reserve,150px)) !important}
+  body.kb-open #aiHeaderGroup .chatintro p {display:none!important}
+}
+@media(max-width:760px) {
+  #aiPage #aiHeaderGroup {--action-size:38px;--brand-size:26px}
+  body.on-ai-page #aiPage #aiHeaderGroup .chat-topbar {padding:8px 6px!important;gap:4px!important}
+  #aiPage #aiHeaderGroup .aiicon {width:28px!important;height:28px!important;flex:0 0 28px}
+  #aiPage #aiHeaderGroup .aiicon .ico {width:var(--brand-size)!important;height:var(--brand-size)!important}
+  #aiHeaderGroup .chat-top-actions {gap:4px!important;flex-wrap:nowrap!important}
+  body.on-ai-page #aiPage #aiHeaderGroup .chat-top-actions button:not(.hide-sm-action) {
+    box-sizing:border-box!important;width:var(--action-size)!important;height:var(--action-size)!important;
+    min-width:var(--action-size)!important;max-width:var(--action-size)!important;
+    min-height:var(--action-size)!important;max-height:var(--action-size)!important;flex:0 0 var(--action-size)!important;
+    padding:0!important;display:inline-grid!important;place-items:center!important;border-radius:50%!important;
+  }
+  #aiPage #aiHeaderGroup .chat-top-actions button .ico {width:17px!important;height:17px!important;margin:0!important}
+  #aiPage #aiHeaderGroup .chat-top-actions button span {display:none!important}
+  body.on-ai-page #aiPage #aiHeaderGroup .ai-options.open {padding:7px 8px 10px!important;gap:6px 9px!important}
+  #aiHeaderGroup .ai-seg-btn {min-height:32px!important;min-width:42px;padding:5px 9px!important}
+  #aiHeaderGroup #aiSchoolBtn {min-height:36px!important;max-width:100%}
+  #aiHeaderGroup .ai-seg-group {min-width:0;max-width:100%}
+  #aiHeaderGroup #aiSchoolLabel {min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+}
+@media(max-width:385px) {
+  #aiPage #aiHeaderGroup {--action-size:36px}
+  #aiHeaderGroup #aiStatus, #aiHeaderGroup .ai-seg-label {display:none!important}
+  #aiHeaderGroup #aiMobileStatus {display:inline-flex;order:3;font-size:11px;padding:3px 6px}
+  #aiHeaderGroup #aiMobileStatus.ready {display:none}
+  body.on-ai-page #aiPage #aiHeaderGroup .chat-topbar {padding:7px 4px!important}
+  body.on-ai-page #messages .welcome-item small {white-space:normal!important;overflow-wrap:anywhere}
+  main > header .header-titles small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:350px) {
+  #aiPage #aiHeaderGroup {--action-size:34px;--brand-size:24px}
+  #aiHeaderGroup .ai-seg-btn {padding:5px 6px!important;min-width:37px}
+  body.on-ai-page #messages .welcome-grid {grid-template-columns:minmax(0,1fr)!important}
+  body.on-ai-page #aiPage #aiHeaderGroup .ai-options.open {padding:6px 3px 8px!important}
+}
+@media(max-width:960px) and (max-height:520px) {
+  body.on-ai-page #aiPage #aiHeaderGroup {position:relative;top:auto}
+}
+@media(max-width:960px) {
+  body.on-ai-page.kb-open #aiPage #aiHeaderGroup {position:relative;top:auto}
 }

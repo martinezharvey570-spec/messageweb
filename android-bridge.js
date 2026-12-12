@@ -1,7 +1,7 @@
 /**
  * 校务智理 v36 · Android WebView 原生桥接、长期保存登录态与移动端下载增强脚本
  * 1. 长期保存登录信息（localStorage + Cookie + 安卓原生 SharedPreferences 三重持久化）
- * 2. 登录表单增加“记住登录信息（自动续期）”选项，支持浏览器密码管理器及 Token 过期静默重登
+ * 2. 仅保存会话，登录密码由浏览器密码管理器管理
  * 3. 解决安卓 WebView 内 Blob 导出咨询记录无法下载的问题
  * 4. 适配安卓 13/14/15/16 手势返回与深色状态栏同步
  * 5. 严格仅在手机/移动端浏览器展示“下载安卓端应用 (.apk)”入口，电脑端不显示
@@ -79,20 +79,6 @@
       try { raw = window.AndroidBridge.loadAuthData() || ""; } catch (e) {}
     }
     return decodeCred(raw);
-  }
-
-  function clearSavedPassword() {
-    var cur = loadCredFromAny();
-    if (cur && cur.username) {
-      saveCredEverywhere({ username: cur.username, password: "", token: "", remember: false });
-    } else {
-      try { localStorage.removeItem(CRED_KEY); } catch (e) {}
-      setCookie(CRED_KEY, "", -1);
-      if (isAndroidApp && window.AndroidBridge && window.AndroidBridge.clearAuthData) {
-        try { window.AndroidBridge.clearAuthData(); } catch (e) {}
-      }
-    }
-    setCookie("xz_token_bak", "", -1);
   }
 
   // 启动时尽早把备份 Token 同步回 localStorage（在 app.js 读取 xz_token 之前执行）
@@ -360,115 +346,22 @@
   })();
 })();
 
-  // 劫持 fetch，实现登录凭据自动捕获 & Token 过期无缝静默续期并重放请求
-  var origFetch = window.fetch ? window.fetch.bind(window) : null;
-  var lastSubmittedCred = null;
-  var renewPromise = null;
-
-  if (origFetch) {
-    window.fetch = function (input, init) {
-      var url = typeof input === "string" ? input : (input && input.url ? input.url : "");
-      var isAuthEndpoint = /\/api\/auth\/(login|register)$/.test(url);
-      var alreadyRetried = !!(init && init.__xzRetried);
-
-      if (isAuthEndpoint && init && typeof init.body === "string") {
-        try {
-          var parsedBody = JSON.parse(init.body);
-          if (parsedBody && parsedBody.username && parsedBody.password) {
-            lastSubmittedCred = {
-              username: String(parsedBody.username),
-              password: String(parsedBody.password)
-            };
-          }
-        } catch (e) {}
-      }
-
-      return origFetch(input, init).then(function (resp) {
-        if (isAuthEndpoint && resp.ok && lastSubmittedCred) {
-          resp.clone().json().then(function (data) {
-            if (data && data.token) {
-              sessionStorage.removeItem(LOGOUT_FLAG);
-              saveCredEverywhere({
-                username: lastSubmittedCred.username,
-                password: lastSubmittedCred.password,
-                token: data.token,
-                remember: true
-              });
-            }
-          }).catch(function () {});
-          return resp;
-        }
-        if ((resp.status === 401 || resp.status === 403) && !isAuthEndpoint && !alreadyRetried && !sessionStorage.getItem(LOGOUT_FLAG)) {
-          var saved = loadCredFromAny();
-          if (saved && saved.remember && saved.username && saved.password) {
-            if (!renewPromise) {
-              var apiBase = (window.XZ_CONFIG && window.XZ_CONFIG.API_BASE) ? window.XZ_CONFIG.API_BASE : "https://api.messageweb.xyz/api";
-              renewPromise = origFetch(apiBase + "/auth/login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username: saved.username, password: saved.password })
-              }).then(function (r2) { return r2.ok ? r2.json() : null; })
-                .then(function (d2) {
-                  renewPromise = null;
-                  if (d2 && d2.token) {
-                    saveCredEverywhere({
-                      username: saved.username,
-                      password: saved.password,
-                      token: d2.token,
-                      remember: true
-                    });
-                    try {
-                      window.dispatchEvent(new CustomEvent("xz-token-renewed", { detail: { token: d2.token } }));
-                    } catch (e) {}
-                    return d2.token;
-                  }
-                  return null;
-                }).catch(function () {
-                  renewPromise = null;
-                  return null;
-                });
-            }
-            return renewPromise.then(function (newTok) {
-              if (!newTok) return resp;
-              var nextInit = Object.assign({}, init || {}, { __xzRetried: true });
-              var hdrs = new Headers((init && init.headers) || (typeof input !== "string" && input && input.headers) || undefined);
-              if (hdrs.has("Authorization") || typeof input === "string") {
-                hdrs.set("Authorization", "Bearer " + newTok);
-              }
-              nextInit.headers = hdrs;
-              return origFetch(input, nextInit);
-            });
-          }
-        }
-        return resp;
-      });
-    };
-  }
-
-  function setupRememberUI() {
-    // 自动回填已保存的账号密码（无需勾选框，默认永久记住）
-    var saved = loadCredFromAny();
-    var uEl = document.getElementById("username");
-    var pEl = document.getElementById("password");
-    if (saved) {
-      if (uEl && !uEl.value && saved.username) uEl.value = saved.username;
-      if (pEl && !pEl.value && saved.password) pEl.value = saved.password;
+  // 不持久化密码，也不自动重放写请求。过期时由应用统一处理。
+  window.xzStoreSession = function (username, token) {
+    if (!token) {
+      try { localStorage.removeItem(CRED_KEY); localStorage.removeItem("xz_token"); } catch {}
+      setCookie(CRED_KEY, "", -1);
+      setCookie("xz_token_bak", "", -1);
+      try { window.AndroidBridge?.clearAuthData?.(); } catch {}
+      return;
     }
-
-    // 监听手动退出登录：移除免闪烁标记并清除当前 Token，防止退出后立刻自动重登
-    var logoutBtn = document.getElementById("logout");
-    if (logoutBtn && !logoutBtn.dataset.persistHooked) {
-      logoutBtn.dataset.persistHooked = "1";
-      logoutBtn.addEventListener("click", function () {
-        document.documentElement.classList.remove("has-saved-auth");
-        sessionStorage.setItem(LOGOUT_FLAG, "1");
-        setCookie("xz_token_bak", "", -1);
-        var cur = loadCredFromAny();
-        if (cur) {
-          cur.token = "";
-          saveCredEverywhere(cur);
-        }
-      });
+    saveCredEverywhere({ username: username || "", token: token });
+  };
+  function setupRememberUI() {
+    const old = loadCredFromAny();
+    if (old?.username && document.getElementById("username")) document.getElementById("username").value = old.username;
+    if (old && ("password" in old || "remember" in old)) {
+      window.xzStoreSession(old.username, localStorage.getItem("xz_token") || "");
     }
   }
 
